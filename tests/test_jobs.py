@@ -77,6 +77,20 @@ def test_run_job_sets_error_on_exception(jobs_dir):
     assert "ffmpeg falló" in status["error"]
 
 
+def test_recover_processing_jobs(jobs_dir):
+    """S1.8 / L4: los trabajos en 'processing' pasan a 'error' al recuperar."""
+    # Creamos uno en queued y otro en processing
+    j1 = jobs.create_job()
+    j2 = jobs.create_job()
+    jobs.update_status(j2, status="processing")
+
+    jobs.recover_interrupted_jobs()
+
+    assert jobs.read_status(j1)["status"] == "queued"
+    assert jobs.read_status(j2)["status"] == "error"
+    assert "interrumpido por reinicio" in jobs.read_status(j2)["error"]
+
+
 def test_queue_processes_one_at_a_time_in_order(jobs_dir):
     """A10 / S6: un solo render a la vez (worker único, FIFO)."""
     state = {"active": 0, "max_active": 0}

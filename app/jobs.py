@@ -98,6 +98,29 @@ def run_job(job_id: str, handler: Callable[[str], Any | None]) -> None:
     update_status(job_id, **fields)
 
 
+def recover_interrupted_jobs() -> None:
+    """Busca trabajos en estado ``processing`` y los marca como ``error``.
+
+    Debe llamarse al arrancar la aplicación (L4).
+    """
+    if not JOBS_DIR.exists():
+        return
+
+    for entry in JOBS_DIR.iterdir():
+        if not entry.is_dir():
+            continue
+        try:
+            status = read_status(entry.name)
+            if status.get("status") == "processing":
+                update_status(
+                    entry.name,
+                    status="error",
+                    error="Trabajo interrumpido por reinicio del servidor.",
+                )
+        except (FileNotFoundError, json.JSONDecodeError):
+            continue
+
+
 class JobQueue:
     """Cola FIFO con un único worker: garantiza un solo render a la vez."""
 
