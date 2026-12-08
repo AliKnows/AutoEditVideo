@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Datos generados (trabajos de video) — nunca se versionan
+data/
+
+# Entorno
+.env
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
