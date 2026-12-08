@@ -2,7 +2,7 @@
 
 Proyecto: `video-inmobiliario/`
 Clasificación: **GRANDE** (varias piezas y varias sesiones).
-Estado: FASE 1 (registro). Sin código de aplicación todavía.
+Estado: FASE 2 en curso (T1 y T2 hechas).
 
 ---
 
@@ -45,14 +45,15 @@ Criterios de aceptación:
 Cita literal:
 > "Formatos aceptados: jpg, jpeg, png, webp, mp4, mov. Otros formatos se rechazan con un mensaje claro en español."
 > "Máximo 20 archivos y 100 MB por archivo (configurable por variable de entorno)."
-> "Validar el tipo real del archivo (no solo la extensión), guardar con nombres propios"
+> "Validar el tipo real del archivo (no solo la extensión), guardar con nombres propios generados por el servidor (no el nombre original) y evitar path traversal. Al enviar, devuelve el job_id; la página consulta el estado cada 2 s (queued, processing, done, error)." (L2)
 
 Criterios de aceptación:
 - CA4.1 — Se aceptan los formatos jpg, jpeg, png, webp, mp4, mov.
 - CA4.2 — Otros formatos se rechazan con un mensaje claro en español.
 - CA4.3 — Máximo 20 archivos y máximo 100 MB por archivo, ambos configurables por variable de entorno.
 - CA4.4 — Se valida el tipo REAL del archivo (magic bytes / ffprobe), no solo la extensión.
-- CA4.5 — Los archivos se guardan con nombres propios generados por el sistema (seguros, sin usar el nombre de origen directamente).
+- CA4.5 — Los archivos se guardan con nombres propios generados por el servidor (no el nombre original del archivo).
+- CA4.6 — Se evita path traversal: el nombre de origen nunca se usa como ruta en el sistema de archivos.
 
 ### S5 — Formulario y campos (F1)
 Cita literal:
@@ -103,14 +104,14 @@ Criterios de aceptación:
 ### T1 — Scaffold, Docker y control de versiones
 - Specs: S6, S7, S8
 - Alcance: crear estructura de carpetas y archivos esqueleto; `requirements.txt`; `Dockerfile` (python:3.12-slim + ffmpeg + `fonts-dejavu-core`/DejaVu Sans Bold); `docker-compose.yml`; `.gitignore` (incluye `data/`); `AGENTS.md`; `README.md`; `git init`.
-- Verificación: `docker compose build` compila; `docker compose run --rm web ffmpeg -version`, `fc-list | grep -i "dejavu.*bold"`.
-- Commit: `T1 = <pendiente>`
+- Verificación: `docker compose build` compila; `docker compose run --rm web ffmpeg -version`, `fc-list | grep -i "dejavu.*bold"`. (En este entorno NO hay daemon Docker → build pendiente; verificado en su lugar el import de `app.main` y `/`, `/health` con venv Python 3.12.)
+- Commit: `T1 = 0b28d9c`
 
 ### T2 — `app/jobs.py` (estado de trabajos y cola)
 - Specs: S1 (CA1.2), S6 (CA6.4)
 - Alcance: crear trabajo (`uuid4`), `data/jobs/<job_id>/`, `status.json` con estados (`queued|processing|done|error`); guardar/leer estado; cola simple de un worker (sin DB).
-- Verificación (test determinista): crear job en dir temporal → existe `status.json` con `id` y estado `queued`; transición de estado se persiste.
-- Commit: `T2 = <pendiente>`
+- Verificación (test determinista): crear job en dir temporal → existe `status.json` con `id` y estado `queued`; transición de estado se persiste; cola FIFO con un solo trabajo activo (A10).
+- Commit: `T2 = 3581fa0`
 
 ### T3 — `app/script.py` (guion desde la descripción)
 - Specs: S2 (CA2.2), S3 (CA3.2)
@@ -125,9 +126,9 @@ Criterios de aceptación:
 - Commit: `T4 = <pendiente>`
 
 ### T5 — `app/main.py` (rutas FastAPI + validación de subida)
-- Specs: S1 (CA1.1/1.5), S4 (CA4.1–4.5), S5 (CA5.1/5.2), S6 (CA6.1/6.2/6.4)
-- Alcance: `GET /` (sirve `index.html`), `POST /api/jobs` (multipart: archivos ordenados + campos), `GET /api/jobs/{id}` (status), `GET /api/jobs/{id}/video` (descarga). Validación de tipo real (magic/ffprobe), límites por env (`MAX_FILES`, `MAX_FILE_MB`), mensajes de error en español, guardado con nombres propios.
-- Verificación (test determinista, TestClient): subir imagen válida → 200; subir `.txt` renombrado a `.jpg` → 400 con mensaje en español; exceder nº de archivos → 400.
+- Specs: S1 (CA1.1/1.5/1.6/1.7), S4 (CA4.1–4.6), S5 (CA5.1/5.2), S6 (CA6.1/6.2/6.4)
+- Alcance: `GET /` (sirve `index.html`), `POST /api/jobs` (multipart: archivos ordenados + campos) que **devuelve el `job_id`**, `GET /api/jobs/{id}` (status), `GET /api/jobs/{id}/video` (descarga). Validación de tipo real (magic/ffprobe), límites por env (`MAX_FILES`, `MAX_FILE_MB`), mensajes de error en español, guardado con nombres propios generados por el servidor y protección contra path traversal.
+- Verificación (test determinista, TestClient): subir imagen válida → 200 con `job_id`; subir `.txt` renombrado a `.jpg` → 400 con mensaje en español; exceder nº de archivos → 400.
 - Commit: `T5 = <pendiente>`
 
 ### T6 — `app/static/index.html` (UI mobile-first)
@@ -162,13 +163,21 @@ Criterios de aceptación:
 
 "Quiero un MVP básico y simple, de forma que se pueda probar la subida de imágenes y/o video, el texto, y que se puedan crear los videos con efectos de zoom o movimiento, y que el texto/guion a partir de la descripción sea colocado en el video creado."
 
+### L2 — F1 completo (aclaración del requisito truncado)
+
+"Validar el tipo real del archivo (no solo la extensión), guardar con nombres propios generados por el servidor (no el nombre original) y evitar path traversal. Al enviar, devuelve el job_id; la página consulta el estado cada 2 s (queued, processing, done, error)."
+
+Specs afectadas: **S1** (nuevos CA1.6, CA1.7) y **S4** (CA4.5 redefinido, nuevo CA4.6). Tarea **T5** actualizada.
+
 ---
 
-## Supuestos y pendientes (FASE 1)
+## Supuestos y pendientes
 
 - Supuesto 1: ejecución principal vía **Docker** (el host tiene Python 3.14.10, no 3.12). El host sí tiene ffmpeg 8.1.3 y ffprobe 8.1.3.
 - Supuesto 2: la fuente DejaVu Sans Bold se instala en la imagen Docker (el host no la tiene).
 - Supuesto 3: sin publicación automática en redes, sin cuentas de usuario y sin base de datos (MVP).
 - Supuesto 4: el despliegue es local/VPS; no se requieren servicios de pago.
-- Pendiente P1: el bloque **F1** de la petición está truncado en "...guardar con nombres propios" (se corta la frase). Para T5 se asumirá: validación de tipo real + guardado con nombres generados por el sistema; si hay más requisitos en F1, se incorporarán como L2.
+- Pendiente P1 — **RESUELTO por L2**: F1 quedó aclarado (validación de tipo real, nombres generados por el servidor, anti path traversal, `job_id` + sondeo cada 2 s).
 - Pendiente P2: formato/ubicación exactos del `track.mp3` en `music/` (opcional) para T8.
+- Confirmación A10 — "un solo render a la vez": cubierto por **S6** (cita "app/jobs.py (estado de trabajos y cola)") e implementado en **T2** (cola FIFO de un único worker).
+- Gap A9 — "fotogramas de depuración": **no está cubierto por ninguna Spec actual** (sin bloqueo para T1/T2; pendiente de definir si se requiere).
