@@ -1,12 +1,16 @@
 services:
   web:
-    build: .
+    build:
+      context: .
+      target: test
     ports:
       - "8000:8000"
     environment:
       JOBS_DIR: /app/data/jobs
       MAX_FILES: "20"
       MAX_FILE_MB: "100"
+    security_opt:
+      - label=disable
     volumes:
       - ./data:/app/data
       - ./music:/app/music

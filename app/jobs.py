@@ -16,7 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-JOBS_DIR = Path(os.environ.get("JOBS_DIR", "data/jobs"))
+from app.config import get_settings
+
+JOBS_DIR = Path(get_settings().jobs_dir)
 
 VALID_STATES = ("queued", "processing", "done", "error")
 
@@ -126,15 +128,17 @@ class JobQueue:
 
     def __init__(self, handler: Callable[[str], Any]) -> None:
         self._handler = handler
-        self._q: queue.Queue[str] = queue.Queue()
+        self._q: queue.Queue[str | None] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._stop_event = threading.Event()
 
     def start(self) -> None:
         """Arranca el worker (idempotente)."""
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return
+            self._stop_event.clear()
             self._thread = threading.Thread(
                 target=self._run, name="job-worker", daemon=True
             )
@@ -144,13 +148,32 @@ class JobQueue:
         """Encola un trabajo para su procesamiento."""
         self._q.put(job_id)
 
+    def stop(self) -> None:
+        """Solicita el cierre ordenado del worker."""
+        self._stop_event.set()
+        self._q.put(None)
+
     def join(self) -> None:
         """Bloquea hasta que la cola quede vacía (para tests)."""
         self._q.join()
 
     def _run(self) -> None:
         while True:
-            job_id = self._q.get()
+            if self._stop_event.is_set():
+                # Conserva una cola ya vacía; los elementos pendientes deben
+                # marcarse en tests o recuperarse al reiniciar.
+                try:
+                    job_id = self._q.get_nowait()
+                except queue.Empty:
+                    return
+                if job_id is None:
+                    self._q.task_done()
+                    return
+            else:
+                job_id = self._q.get()
+                if job_id is None:
+                    self._q.task_done()
+                    return
             try:
                 self._handler(job_id)
             finally:
