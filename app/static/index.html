@@ -3,10 +3,1194 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Video Inmobiliario</title>
+  <title>Observa1 — Creador de Videos</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: #eff6ff;
+      --success: #059669;
+      --success-soft: #ecfdf5;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --radius: 16px;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    .field-full {
+      grid-column: 1 / -1;
+    }
+
+    .price-toggle {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 28px;
+      margin-bottom: 6px;
+    }
+
+    .price-toggle input,
+    .marketing-choices input {
+      width: auto;
+      margin: 0;
+      accent-color: var(--primary);
+      box-shadow: none;
+    }
+
+    .price-toggle label {
+      margin: 0;
+      cursor: pointer;
+    }
+
+    .duration-field label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .duration-readout {
+      color: var(--primary);
+      font-size: 1rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      margin: 4px 0;
+      accent-color: var(--primary);
+    }
+
+    .range-labels {
+      display: flex;
+      justify-content: space-between;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+
+    input:disabled {
+      background: var(--surface-soft);
+      color: #94a3b8;
+      cursor: not-allowed;
+    }
+
+    .marketing-fieldset {
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+
+    .marketing-fieldset legend {
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+
+    .marketing-fieldset .hint {
+      margin: 2px 0 10px;
+    }
+
+    .marketing-choices {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .phrase-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0;
+      padding: 8px 11px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface-soft);
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+
+    .phrase-chip:has(input:checked) {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      color: var(--primary-hover);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+
+    header {
+      margin-bottom: 20px;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb, #0ea5e9);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+
+    .step-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 0 0 12px;
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+
+    .step-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 0.85rem;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .count-pill {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+
+    .dropzone {
+      border: 2px dashed #cbd5e1;
+      border-radius: 14px;
+      background: var(--surface-soft);
+      padding: 24px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background-color 0.2s;
+    }
+
+    .dropzone.dragover {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .dropzone p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    .dropzone strong {
+      color: var(--text);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface-soft);
+    }
+
+    .hint {
+      margin: 8px 0 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .media-item {
+      position: relative;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #0f172a;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .media-thumb {
+      width: 100%;
+      aspect-ratio: 9 / 12;
+      object-fit: cover;
+      display: block;
+      background: #1e293b;
+    }
+
+    .media-order {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: rgba(15, 23, 42, 0.82);
+      color: #fff;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    .media-kind {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      background: rgba(37, 99, 235, 0.9);
+      color: #fff;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .media-controls {
+      display: flex;
+      background: #fff;
+      border-top: 1px solid var(--border);
+    }
+
+    .media-controls button {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      padding: 6px 4px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      color: var(--muted);
+    }
+
+    .media-controls button:hover:not(:disabled) {
+      background: var(--surface-soft);
+      color: var(--text);
+    }
+
+    .media-controls button:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+
+    .media-controls .btn-remove:hover {
+      color: var(--danger);
+      background: var(--danger-soft);
+    }
+
+    label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.9rem;
+      margin-bottom: 6px;
+    }
+
+    textarea,
+    select,
+    input[type="text"],
+    input[type="tel"] {
+      width: 100%;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-family: inherit;
+      font-size: 0.98rem;
+      color: var(--text);
+      background: #fff;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    textarea:focus,
+    select:focus,
+    input:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+
+    textarea {
+      min-height: 125px;
+      resize: vertical;
+    }
+
+    .context-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+
+    .link-btn {
+      border: 0;
+      background: transparent;
+      color: var(--primary);
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+      padding: 4px 0;
+    }
+
+    details {
+      margin-top: 14px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      background: var(--surface-soft);
+    }
+
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.92rem;
+      color: var(--text);
+    }
+
+    .optional-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    @media (min-width: 560px) {
+      .form-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .btn-generate {
+      width: 100%;
+      border: 0;
+      border-radius: 14px;
+      padding: 16px 24px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 1.08rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.25);
+      transition: background-color 0.2s, transform 0.1s;
+    }
+
+    .btn-generate:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-generate:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .btn-generate:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+
+    .alert {
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-top: 16px;
+      font-size: 0.95rem;
+      display: none;
+    }
+
+    .alert.visible {
+      display: block;
+    }
+
+    .alert-error {
+      background: var(--danger-soft);
+      border: 1px solid #fecaca;
+      color: #991b1b;
+    }
+
+    .alert-progress {
+      background: var(--primary-soft);
+      border: 1px solid #bfdbfe;
+      color: #1e3a8a;
+    }
+
+    .progress-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .spinner {
+      width: 22px;
+      height: 22px;
+      border: 3px solid #bfdbfe;
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .result-card {
+      display: none;
+      text-align: center;
+    }
+
+    .result-card.visible {
+      display: block;
+    }
+
+    .result-badge {
+      display: inline-block;
+      background: var(--success-soft);
+      color: var(--success);
+      border: 1px solid #a7f3d0;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+
+    .video-frame {
+      width: 100%;
+      max-width: 320px;
+      aspect-ratio: 9 / 16;
+      margin: 0 auto 14px;
+      background: #000;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+    }
+
+    .video-frame video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+    }
+
+    .result-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .btn-download {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 13px 22px;
+      border-radius: 12px;
+      background: var(--success);
+      color: #fff;
+      font-weight: 700;
+      text-decoration: none;
+      font-size: 0.98rem;
+    }
+
+    .btn-download:hover {
+      filter: brightness(0.95);
+    }
+  </style>
 </head>
 <body>
-  <h1>Video Inmobiliario</h1>
-  <p>Estructura inicial (T1). La interfaz se implementa en la tarea T6.</p>
+  <main class="container">
+    <header>
+      <div class="brand-row">
+        <div class="brand">
+          <div class="logo">O1</div>
+          <div>
+            <h1>Observa1</h1>
+          </div>
+        </div>
+        <span class="badge" id="engineBadge">Motor FFmpeg 9:16</span>
+      </div>
+      <p class="subtitle">
+        Convierte tus fotos en un anuncio vertical con gancho, beneficios y contacto siempre visible.
+      </p>
+    </header>
+
+    <form id="videoForm" novalidate>
+      <!-- Paso 1: Cargar imágenes o videos -->
+      <section class="card">
+        <div class="step-title">
+          <span class="step-label">
+            <span class="step-num">1</span>
+            <span>Cargar imágenes o video</span>
+          </span>
+          <span class="count-pill" id="fileCount">0 / 20 archivos</span>
+        </div>
+
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Cargar imágenes o videos">
+          <p><strong>Toca aquí para elegir</strong> o arrastra tus fotos y videos</p>
+          <button type="button" class="btn-secondary" id="pickFilesBtn">Seleccionar archivos</button>
+          <p class="hint" id="limitsHint">
+            Formatos: JPG, JPEG, PNG, WEBP, MP4, MOV · Máx. 20 archivos (100 MB c/u). El orden aquí define el orden del video.
+          </p>
+        </div>
+
+        <input
+          id="fileInput"
+          type="file"
+          multiple
+          accept=".jpg,.jpeg,.png,.webp,.mp4,.mov"
+          hidden
+        >
+
+        <div class="preview-grid" id="previewGrid"></div>
+      </section>
+
+      <!-- Paso 2: Datos que construyen el anuncio -->
+      <section class="card">
+        <div class="step-title">
+          <span class="step-label">
+            <span class="step-num">2</span>
+            <span>Datos del anuncio</span>
+          </span>
+        </div>
+
+        <div class="form-grid">
+          <div>
+            <label for="titulo">Tipo de propiedad / título principal</label>
+            <select id="titulo" name="titulo" required>
+              <option value="" selected disabled>Selecciona qué vendes</option>
+              <option value="Venta de hotel">Venta de hotel</option>
+              <option value="Venta de casa">Venta de casa</option>
+              <option value="Venta de departamento">Venta de departamento</option>
+              <option value="Venta de terreno">Venta de terreno</option>
+            </select>
+          </div>
+
+          <div>
+            <div class="price-toggle">
+              <input id="mostrarPrecio" type="checkbox">
+              <label for="mostrarPrecio">Mostrar precio en el video</label>
+            </div>
+            <input id="precio" name="precio" type="text" placeholder="Ej. $245,000 USD" disabled>
+          </div>
+
+          <div>
+            <label for="ubicacion">Ubicación</label>
+            <input id="ubicacion" name="ubicacion" type="text" placeholder="Ej. Colonia Centro" required>
+          </div>
+
+          <div>
+            <label for="telefono">Teléfono / WhatsApp (aparecerá arriba)</label>
+            <input id="telefono" name="telefono" type="tel" placeholder="Ej. +52 55 1234 5678" required>
+          </div>
+
+          <div>
+            <label for="asesor">Nombre del asesor</label>
+            <input id="asesor" name="asesor" type="text" value="Grima Romero Agente">
+          </div>
+
+          <div class="field-full duration-field">
+            <label for="duracion">
+              <span>Duración objetivo del video</span>
+              <output class="duration-readout" id="duracionValor" for="duracion">1:00</output>
+            </label>
+            <input id="duracion" name="duracion_segundos" type="range" min="60" max="120" step="5" value="60">
+            <div class="range-labels"><span>1 min</span><span>2 min</span></div>
+            <p class="hint">Ajusta el anuncio entre 1 y 2 minutos. Si falta material, se repetirán escenas para acercarse al tiempo elegido.</p>
+          </div>
+
+          <div class="field-full">
+            <label for="detalles">Detalles adicionales (opcional)</label>
+            <textarea
+              id="detalles"
+              name="detalles"
+              rows="3"
+              maxlength="500"
+              placeholder="Ej. Terreno de 250 m², frente de 10 m, con servicios a pie de calle."
+            ></textarea>
+            <p class="hint">Agrega medidas, servicios u otra característica que quieras destacar.</p>
+          </div>
+
+          <div class="field-full">
+            <label for="contexto">Descripción del inmueble (opcional)</label>
+            <textarea
+              id="contexto"
+              name="contexto"
+              placeholder="Ejemplo: Casa luminosa con jardín amplio, cocina equipada y espacios ideales para compartir en familia."
+            ></textarea>
+            <div class="context-footer">
+              <span class="hint">La descripción se convierte automáticamente en frases breves.</span>
+              <button type="button" class="link-btn" id="exampleBtn">Cargar ejemplo</button>
+            </div>
+          </div>
+
+          <fieldset class="field-full marketing-fieldset">
+            <legend>Frases para destacar</legend>
+            <p class="hint">Elige los ganchos que mejor describen la propiedad.</p>
+            <div class="marketing-choices" id="marketingChoices" aria-live="polite"></div>
+          </fieldset>
+          </div>
+      </section>
+
+      <button type="submit" class="btn-generate" id="generateBtn">Crear mi video viral</button>
+
+      <div class="alert alert-progress" id="progressBox" role="status" aria-live="polite">
+        <div class="progress-row">
+          <div class="spinner" aria-hidden="true"></div>
+          <div>
+            <strong id="progressTitle">Preparando tu video...</strong>
+            <div id="progressText" class="hint" style="margin-top:2px;color:#1e40af;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="alert alert-error" id="errorBox" role="alert"></div>
+    </form>
+
+    <!-- Resultado: video listo para previsualizar y descargar -->
+    <section class="card result-card" id="resultCard" aria-live="polite">
+      <div class="result-badge" id="resultMeta">Video listo · 9:16 MP4</div>
+      <div class="video-frame">
+        <video id="resultVideo" controls playsinline preload="metadata"></video>
+      </div>
+      <div class="result-actions">
+        <a id="downloadLink" class="btn-download" href="#" download>Descargar video</a>
+        <button type="button" class="btn-secondary" id="resetBtn">Crear otro video</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const form = document.getElementById("videoForm");
+      const fileInput = document.getElementById("fileInput");
+      const dropzone = document.getElementById("dropzone");
+      const pickFilesBtn = document.getElementById("pickFilesBtn");
+      const previewGrid = document.getElementById("previewGrid");
+      const fileCount = document.getElementById("fileCount");
+      const limitsHint = document.getElementById("limitsHint");
+      const engineBadge = document.getElementById("engineBadge");
+      const contextoInput = document.getElementById("contexto");
+      const exampleBtn = document.getElementById("exampleBtn");
+      const marketingChoices = document.getElementById("marketingChoices");
+      const priceToggle = document.getElementById("mostrarPrecio");
+      const priceInput = document.getElementById("precio");
+      const durationInput = document.getElementById("duracion");
+      const durationReadout = document.getElementById("duracionValor");
+      const generateBtn = document.getElementById("generateBtn");
+      const progressBox = document.getElementById("progressBox");
+      const progressTitle = document.getElementById("progressTitle");
+      const progressText = document.getElementById("progressText");
+      const errorBox = document.getElementById("errorBox");
+      const resultCard = document.getElementById("resultCard");
+      const resultVideo = document.getElementById("resultVideo");
+      const resultMeta = document.getElementById("resultMeta");
+      const downloadLink = document.getElementById("downloadLink");
+      const resetBtn = document.getElementById("resetBtn");
+
+      const ALLOWED_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov"]);
+      let maxFiles = 20;
+      let maxFileMb = 100;
+      let selectedItems = []; // { file: File, url: string, kind: "image"|"video" }
+      let pollTimer = null;
+
+      function renderMarketingChoices(phrases) {
+        marketingChoices.textContent = "";
+        phrases.forEach((phrase, index) => {
+          const label = document.createElement("label");
+          label.className = "phrase-chip";
+          const input = document.createElement("input");
+          input.type = "checkbox";
+          input.name = "frases";
+          input.value = phrase;
+          input.checked = index === 0;
+          label.append(input, document.createTextNode(phrase));
+          marketingChoices.appendChild(label);
+        });
+      }
+
+      // Cargar configuración desde el servidor
+      fetch("/api/v1/config")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((cfg) => {
+          if (!cfg) return;
+          maxFiles = cfg.max_files || 20;
+          maxFileMb = cfg.max_file_mb || 100;
+          if (Array.isArray(cfg.marketing_phrases)) {
+            renderMarketingChoices(cfg.marketing_phrases);
+          }
+          limitsHint.textContent =
+            "Formatos: JPG, JPEG, PNG, WEBP, MP4, MOV · Máx. " +
+            maxFiles +
+            " archivos (" +
+            maxFileMb +
+            " MB c/u). El orden aquí define el orden del video.";
+          if (cfg.ai && cfg.ai.configured) {
+            engineBadge.textContent = "IA (" + cfg.ai.model + ") + FFmpeg 9:16";
+          } else {
+            engineBadge.textContent = "Motor Local + FFmpeg 9:16";
+          }
+          updateFileCount();
+        })
+        .catch(() => {});
+
+      function showError(msg) {
+        const normalized =
+          msg === "Failed to fetch" || msg === "TypeError: Failed to fetch"
+            ? "No se pudo conectar con el servidor. Comprueba la conexión y vuelve a intentar."
+            : msg;
+        errorBox.textContent = normalized;
+        errorBox.classList.add("visible");
+      }
+
+      function clearError() {
+        errorBox.textContent = "";
+        errorBox.classList.remove("visible");
+      }
+
+      function showProgress(title, detail) {
+        progressTitle.textContent = title;
+        progressText.textContent = detail;
+        progressBox.classList.add("visible");
+      }
+
+      function hideProgress() {
+        progressBox.classList.remove("visible");
+      }
+
+      function updateFileCount() {
+        fileCount.textContent = selectedItems.length + " / " + maxFiles + " archivos";
+      }
+
+      function getExtension(name) {
+        const idx = name.lastIndexOf(".");
+        return idx >= 0 ? name.slice(idx).toLowerCase() : "";
+      }
+
+      function addFiles(fileList) {
+        clearError();
+        const incoming = Array.from(fileList || []);
+        for (const file of incoming) {
+          if (selectedItems.length >= maxFiles) {
+            showError("Alcanzaste el límite máximo de " + maxFiles + " archivos.");
+            break;
+          }
+          const ext = getExtension(file.name);
+          if (!ALLOWED_EXT.has(ext)) {
+            showError(
+              "Formato no permitido en '" +
+                file.name +
+                "'. Usa JPG, JPEG, PNG, WEBP, MP4 o MOV."
+            );
+            continue;
+          }
+          if (file.size > maxFileMb * 1024 * 1024) {
+            showError(
+              "El archivo '" +
+                file.name +
+                "' supera el límite de " +
+                maxFileMb +
+                " MB."
+            );
+            continue;
+          }
+          const kind = ext === ".mp4" || ext === ".mov" ? "video" : "image";
+          selectedItems.push({
+            file,
+            url: URL.createObjectURL(file),
+            kind,
+          });
+        }
+        renderPreviews();
+      }
+
+      function moveItem(index, delta) {
+        const target = index + delta;
+        if (target < 0 || target >= selectedItems.length) return;
+        const copy = selectedItems[index];
+        selectedItems[index] = selectedItems[target];
+        selectedItems[target] = copy;
+        renderPreviews();
+      }
+
+      function removeItem(index) {
+        const removed = selectedItems.splice(index, 1)[0];
+        if (removed && removed.url) {
+          URL.revokeObjectURL(removed.url);
+        }
+        renderPreviews();
+      }
+
+      function renderPreviews() {
+        previewGrid.textContent = "";
+        updateFileCount();
+
+        selectedItems.forEach((item, index) => {
+          const card = document.createElement("div");
+          card.className = "media-item";
+
+          if (item.kind === "image") {
+            const img = document.createElement("img");
+            img.className = "media-thumb";
+            img.src = item.url;
+            img.alt = item.file.name;
+            card.appendChild(img);
+          } else {
+            const vid = document.createElement("video");
+            vid.className = "media-thumb";
+            vid.src = item.url;
+            vid.muted = true;
+            vid.playsInline = true;
+            card.appendChild(vid);
+          }
+
+          const orderBadge = document.createElement("span");
+          orderBadge.className = "media-order";
+          orderBadge.textContent = String(index + 1);
+          card.appendChild(orderBadge);
+
+          const kindBadge = document.createElement("span");
+          kindBadge.className = "media-kind";
+          kindBadge.textContent = item.kind === "video" ? "VIDEO" : "FOTO";
+          card.appendChild(kindBadge);
+
+          const controls = document.createElement("div");
+          controls.className = "media-controls";
+
+          const leftBtn = document.createElement("button");
+          leftBtn.type = "button";
+          leftBtn.title = "Mover antes";
+          leftBtn.textContent = "◀";
+          leftBtn.disabled = index === 0;
+          leftBtn.addEventListener("click", () => moveItem(index, -1));
+
+          const rightBtn = document.createElement("button");
+          rightBtn.type = "button";
+          rightBtn.title = "Mover después";
+          rightBtn.textContent = "▶";
+          rightBtn.disabled = index === selectedItems.length - 1;
+          rightBtn.addEventListener("click", () => moveItem(index, 1));
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn-remove";
+          delBtn.title = "Quitar";
+          delBtn.textContent = "✕";
+          delBtn.addEventListener("click", () => removeItem(index));
+
+          controls.appendChild(leftBtn);
+          controls.appendChild(rightBtn);
+          controls.appendChild(delBtn);
+          card.appendChild(controls);
+
+          previewGrid.appendChild(card);
+        });
+      }
+
+      pickFilesBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        fileInput.click();
+      });
+
+      dropzone.addEventListener("click", () => fileInput.click());
+      dropzone.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+
+      dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropzone.classList.add("dragover");
+      });
+      dropzone.addEventListener("dragleave", () => {
+        dropzone.classList.remove("dragover");
+      });
+      dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("dragover");
+        addFiles(e.dataTransfer.files);
+      });
+
+      fileInput.addEventListener("change", () => {
+        addFiles(fileInput.files);
+        fileInput.value = "";
+      });
+
+      exampleBtn.addEventListener("click", () => {
+        contextoInput.value =
+          "Casa luminosa con jardín amplio, cocina equipada y espacios ideales para compartir. " +
+          "Cerca de parques y escuelas, en una zona tranquila para disfrutar en familia.";
+        contextoInput.focus();
+      });
+
+      priceToggle.addEventListener("change", () => {
+        priceInput.disabled = !priceToggle.checked;
+        if (priceInput.disabled) {
+          priceInput.value = "";
+        } else {
+          priceInput.focus();
+        }
+      });
+
+      function stopPolling() {
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
+
+      function formatSize(bytes) {
+        if (!bytes || bytes <= 0) return "";
+        const mb = bytes / (1024 * 1024);
+        return mb >= 1 ? mb.toFixed(1) + " MB" : Math.round(bytes / 1024) + " KB";
+      }
+
+      function updateDurationReadout() {
+        const seconds = Number(durationInput.value);
+        const minutes = Math.floor(seconds / 60);
+        const remainder = String(seconds % 60).padStart(2, "0");
+        durationReadout.value = minutes + ":" + remainder;
+      }
+
+      durationInput.addEventListener("input", updateDurationReadout);
+
+      function pollJob(jobId) {
+        stopPolling();
+        const check = async () => {
+          try {
+            const resp = await fetch("/api/v1/jobs/" + encodeURIComponent(jobId));
+            const data = await resp.json();
+            if (!resp.ok) {
+              throw new Error(data.detail || "No se pudo consultar el estado del video.");
+            }
+
+            if (data.status === "queued") {
+              showProgress("En cola...", "Tu solicitud está esperando turno para procesarse.");
+            } else if (data.status === "processing") {
+              showProgress(
+                "Generando video...",
+                  "Armando el anuncio de " +
+                    durationReadout.value +
+                    " con gancho, beneficios y contacto animado en 9:16."
+              );
+            } else if (data.status === "done") {
+              stopPolling();
+              hideProgress();
+              generateBtn.disabled = false;
+
+              const videoSrc = data.video_url || "/api/jobs/" + jobId + "/video";
+              resultVideo.src = videoSrc;
+              downloadLink.href = videoSrc + "?download=1";
+              const sizeStr = formatSize(data.video_size_bytes);
+              resultMeta.textContent = sizeStr
+                ? "Video listo · 9:16 MP4 · " + sizeStr
+                : "Video listo · 9:16 MP4";
+              resultCard.classList.add("visible");
+              resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
+            } else if (data.status === "error") {
+              stopPolling();
+              hideProgress();
+              generateBtn.disabled = false;
+              showError(data.error || "Ocurrió un error al generar el video.");
+            }
+          } catch (err) {
+            stopPolling();
+            hideProgress();
+            generateBtn.disabled = false;
+            showError(err.message || "Error de conexión al consultar el estado.");
+          }
+        };
+
+        check();
+        pollTimer = setInterval(check, 2000);
+      }
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearError();
+        resultCard.classList.remove("visible");
+        resultVideo.removeAttribute("src");
+
+        if (selectedItems.length === 0) {
+          showError("Primero carga al menos una imagen o un video.");
+          return;
+        }
+
+        const contexto = contextoInput.value.trim();
+        const titulo = document.getElementById("titulo").value.trim();
+        const ubicacion = document.getElementById("ubicacion").value.trim();
+        const telefono = document.getElementById("telefono").value.trim();
+        if (!titulo) {
+          showError("Selecciona si vendes una casa, departamento, terreno u hotel.");
+          document.getElementById("titulo").focus();
+          return;
+        }
+        if (!ubicacion) {
+          showError("Escribe la ubicación del inmueble.");
+          document.getElementById("ubicacion").focus();
+          return;
+        }
+        if (!telefono) {
+          showError("Escribe el teléfono o WhatsApp que aparecerá en el video.");
+          document.getElementById("telefono").focus();
+          return;
+        }
+
+        const payload = new FormData();
+        selectedItems.forEach((item) => {
+          payload.append("files", item.file);
+        });
+        payload.append("contexto", contexto);
+        payload.append("titulo", titulo);
+        payload.append("precio", priceToggle.checked ? priceInput.value.trim() : "");
+        payload.append("ubicacion", ubicacion);
+        payload.append("detalles", document.getElementById("detalles").value.trim());
+        payload.append("telefono", telefono);
+        payload.append("asesor", document.getElementById("asesor").value.trim());
+        payload.append("duracion_segundos", durationInput.value);
+        marketingChoices
+          .querySelectorAll('input[name="frases"]:checked')
+          .forEach((input) => payload.append("frases", input.value));
+
+        generateBtn.disabled = true;
+        showProgress("Subiendo archivos...", "Validando tus imágenes/videos y creando el trabajo.");
+
+        try {
+          const resp = await fetch("/api/v1/jobs", {
+            method: "POST",
+            body: payload,
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            throw new Error(data.detail || "No se pudo iniciar la generación del video.");
+          }
+          pollJob(data.job_id);
+        } catch (err) {
+          hideProgress();
+          generateBtn.disabled = false;
+          showError(err.message || "No se pudo conectar con el servidor.");
+        }
+      });
+
+      resetBtn.addEventListener("click", () => {
+        stopPolling();
+        selectedItems.forEach((item) => {
+          if (item.url) URL.revokeObjectURL(item.url);
+        });
+        selectedItems = [];
+        renderPreviews();
+        form.reset();
+        updateDurationReadout();
+        clearError();
+        hideProgress();
+        resultCard.classList.remove("visible");
+        resultVideo.removeAttribute("src");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    })();
+  </script>
 </body>
 </html>
