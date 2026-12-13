@@ -1,4 +1,7 @@
+import pytest
+
 from app import script
+
 
 def test_generate_scenes_basic():
     description = (
@@ -10,21 +13,150 @@ def test_generate_scenes_basic():
         "titulo": "Casa de Lujo",
         "precio": "$250,000",
         "ubicacion": "San José",
-        "telefono": "555-0123"
+        "telefono": "555-0123",
     }
-    
+
     scenes = script.generate_scenes(description, fields)
-    
-    # Debe haber al menos una escena de portada y una de cierre o contenido
+
     assert len(scenes) >= 2
-    
-    # Portada
-    portada = scenes[0]
-    assert "Casa de Lujo" in portada["text"]
-    assert "$250,000" in portada["text"]
-    
-    # Contenido
-    # Las frases largas deben estar segmentadas
+
+    hook = scenes[0]
+    assert "CASA DE LUJO" in hook["text"]
+    assert hook["style"] == "hook"
+    assert any("$250,000" in scene["text"] for scene in scenes)
+
     for scene in scenes:
         assert len(scene["text"]) < 100
         assert scene["duration"] > 0
+
+    assert sum(s["duration"] for s in scenes) == pytest.approx(60, abs=0.01)
+
+
+def test_generate_scenes_context_only_and_num_files():
+    scenes = script.generate_scenes(
+        "Espacio moderno listo para estrenar. Excelente ubicación.",
+        {"titulo": "", "precio": "", "ubicacion": "", "telefono": ""},
+        num_files=5,
+    )
+    assert len(scenes) >= 5
+    assert all(s["text"].strip() for s in scenes)
+    assert sum(s["duration"] for s in scenes) == pytest.approx(60, abs=0.01)
+
+
+def test_long_description_becomes_short_mobile_captions():
+    description = (
+        "Una casa luminosa con amplios espacios para compartir en familia "
+        "cocina renovada y acabados modernos ubicada cerca de parques "
+        "escuelas y todos los servicios que necesitas"
+    )
+
+    scenes = script.generate_scenes(description)
+
+    captions = [scene["text"] for scene in scenes]
+    assert len(captions) > 1
+    assert script.MAX_SCENE_CHARS <= 54
+    assert script.MAX_LINE_WIDTH <= 22
+    for caption in captions:
+        assert len(caption.replace("\n", " ")) <= 54
+        assert all(
+            len(line) <= 22 for line in caption.splitlines()
+        )
+    assert all(scene["duration"] >= 2.5 for scene in scenes)
+
+
+def test_viral_scenes_include_hook_selected_phrases_and_contact():
+    fields = {
+        "titulo": "Venta de casa",
+        "precio": "",
+        "ubicacion": "Colonia Centro",
+        "telefono": "+52 55 1234 5678",
+        "asesor": "Grima Romero Agente",
+        "frases": ["Oportunidad única", "Bienestar para tu familia"],
+    }
+
+    scenes = script.generate_scenes("", fields, num_files=1)
+
+    assert scenes[0]["style"] == "hook"
+    assert "VENTA DE CASA" in scenes[0]["text"]
+    assert "EN COLONIA CENTRO" in scenes[0]["text"]
+    assert "OPORTUNIDAD ÚNICA" in " ".join(scenes[0]["text"].split())
+    assert any("Colonia Centro" in scene["text"] for scene in scenes)
+    assert any(scene.get("style") == "highlight" for scene in scenes)
+    assert any(
+        "Bienestar para tu familia" in " ".join(scene["text"].split())
+        for scene in scenes
+    )
+    assert not any("Precio" in scene["text"] for scene in scenes)
+    assert all(scene["telefono"] == fields["telefono"] for scene in scenes)
+    assert all(scene["asesor"] == fields["asesor"] for scene in scenes)
+
+
+def test_hotel_is_supported_as_a_promotional_title():
+    scenes = script.generate_scenes(
+        "",
+        {"titulo": "Venta de hotel", "ubicacion": "Centro", "telefono": "555-0100"},
+    )
+
+    assert "VENTA DE HOTEL" in scenes[0]["text"]
+
+
+def test_optional_details_are_added_and_phone_closes_the_video():
+    scenes = script.generate_scenes(
+        "",
+        {
+            "titulo": "Venta de terreno",
+            "ubicacion": "Colonia Centro",
+            "telefono": "+52 55 1234 5678",
+            "detalles": "Terreno plano de 500 m2 con servicios.",
+        },
+    )
+
+    assert any(
+        "Terreno plano de 500 m2 con servicios"
+        in " ".join(scene["text"].split())
+        for scene in scenes
+    )
+    assert scenes[-1]["style"] == "closing"
+    assert scenes[-1]["text"] == "+52 55 1234 5678"
+
+
+@pytest.mark.parametrize("target_duration", [60, 120])
+def test_long_promotional_script_matches_selected_duration(target_duration):
+    description = " ".join(
+        ["Casa amplia con jardín y excelente ubicación."] * 100
+    )
+    fields = {
+        "titulo": "Venta de casa",
+        "precio": "$250,000",
+        "ubicacion": "Colonia Centro",
+        "telefono": "+52 55 1234 5678",
+        "frases": list(script.MARKETING_PHRASES),
+    }
+
+    scenes = script.generate_scenes(
+        description,
+        fields,
+        num_files=20,
+        target_duration=target_duration,
+    )
+    all_text = " ".join(
+        " ".join(scene["text"].split()) for scene in scenes
+    ).casefold()
+
+    assert sum(scene["duration"] for scene in scenes) == pytest.approx(
+        target_duration, abs=0.01
+    )
+    assert "venta de casa" in all_text
+    assert "$250,000" in all_text
+    assert "colonia centro" in all_text
+    assert "agenda tu visita" in all_text
+    assert all(phrase.casefold() in all_text for phrase in script.MARKETING_PHRASES)
+
+
+def test_ai_status_defaults_to_local(monkeypatch):
+    monkeypatch.delenv("AI_PROVIDER", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    status = script.get_ai_status()
+    assert status["provider"] == "local"
+    assert status["configured"] is False
