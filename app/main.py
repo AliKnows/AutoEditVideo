@@ -14,12 +14,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 
-from app import jobs, render, script
+from app import database, jobs, propiedades, render, script
 from app.config import get_settings
 from app.models import (
     ConfigResponse,
@@ -44,36 +46,52 @@ def _max_file_mb() -> int:
 
 
 def _process_job(job_id: str) -> None:
-    """Ejecuta el pipeline guion -> render para un trabajo en cola."""
+    """Ejecuta el pipeline guion -> render para un trabajo en cola.
 
-    def _handler(jid: str) -> str:
-        status = jobs.read_status(jid)
-        fields = status.get("fields", {})
-        files = status.get("files", [])
-        description = str(
-            fields.get("contexto") or fields.get("descripcion") or ""
-        )
+    MVP2: al finalizar (done/error) actualiza el estado en la tabla
+    ``trabajos_video`` si el trabajo está vinculado a una propiedad.
+    Se maneja el ciclo de vida inline para capturar excepciones y evitar
+    que una falla de render mate al worker único.
+    """
+    from app.database import SessionLocal
+    from app.repositories import actualizar_trabajo_video
+
+    status_inicial = jobs.read_status(job_id)
+    fields = status_inicial.get("fields", {})
+    propiedad_id = fields.get("propiedad_id")
+
+    jobs.update_status(job_id, status="processing")
+    try:
         scenes = script.generate_scenes(
-            description,
+            str(fields.get("contexto") or fields.get("descripcion") or ""),
             fields,
-            num_files=len(files),
+            num_files=len(status_inicial.get("files", [])),
             target_duration=int(
                 fields.get("duracion_segundos", script.MIN_TOTAL_SECONDS)
             ),
         )
 
-        jdir = jobs.job_dir(jid)
+        jdir = jobs.job_dir(job_id)
         output_filename = "video.mp4"
         render.render_video(
-            job_id=jid,
-            files=files,
+            job_id=job_id,
+            files=status_inicial.get("files", []),
             scenes=scenes,
             output_path=jdir / output_filename,
             debug_dir=jdir / "debug",
         )
-        return output_filename
 
-    jobs.run_job(job_id, _handler)
+        jobs.update_status(job_id, status="done", video=output_filename)
+        if propiedad_id:
+            with SessionLocal() as db:
+                actualizar_trabajo_video(
+                    db, job_id, estado="done", ruta_video=output_filename
+                )
+    except Exception as exc:  # noqa: BLE001 - se persiste el error para la UI
+        jobs.update_status(job_id, status="error", error=str(exc))
+        if propiedad_id:
+            with SessionLocal() as db:
+                actualizar_trabajo_video(db, job_id, estado="error", ruta_video=None)
 
 
 job_queue = jobs.JobQueue(_process_job)
@@ -81,7 +99,8 @@ job_queue = jobs.JobQueue(_process_job)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Recupera trabajos interrumpidos (CA1.8) y arranca el worker único."""
+    """Inicializa la BD de propiedades, recupera trabajos (CA1.8) y arranca el worker."""
+    database.init_db()
     jobs.recover_interrupted_jobs()
     job_queue.start()
     yield
@@ -105,6 +124,8 @@ if _settings.cors_origins:
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "X-Observa1-Api-Key"],
     )
+
+app.include_router(propiedades.router)
 
 logger = logging.getLogger("observa1")
 
@@ -221,9 +242,15 @@ async def create_video_job(
     asesor: str = Form(script.DEFAULT_ADVISOR),
     frases: list[str] | None = Form(None),
     duracion_segundos: int = Form(script.MIN_TOTAL_SECONDS),
+    propiedad_id: str | None = Form(None),
+    db: Session = Depends(database.get_db),
     _authorized: None = Depends(require_api_key),
 ) -> JSONResponse:
-    """Valida archivos y contexto, guarda en disco con nombres propios y encola."""
+    """Valida archivos y contexto, guarda en disco con nombres propios y encola.
+
+    Si se envía ``propiedad_id``, se valida que exista y se vincula el trabajo
+    a esa propiedad en la base de datos (MVP2).
+    """
     max_files = _max_files()
     max_mb = _max_file_mb()
     max_bytes = max_mb * 1024 * 1024
@@ -248,6 +275,15 @@ async def create_video_job(
             detail="La duración debe estar entre 60 y 120 segundos.",
         )
 
+    if propiedad_id is not None:
+        from app.repositories import obtener_propiedad
+
+        if not obtener_propiedad(db, propiedad_id):
+            raise HTTPException(
+                status_code=400,
+                detail=f"La propiedad '{propiedad_id}' no existe.",
+            )
+
     text_context = (contexto or descripcion).strip()
     clean_fields = {
         "contexto": text_context,
@@ -264,6 +300,7 @@ async def create_video_job(
             if phrase in script.MARKETING_PHRASES
         ],
         "duracion_segundos": duracion_segundos,
+        "propiedad_id": propiedad_id,
     }
 
     if not text_context and not clean_fields["titulo"]:
@@ -356,6 +393,31 @@ async def create_video_job(
         raise
 
     jobs.update_status(job_id, files=saved_files)
+
+    # MVP2: vincular trabajo y archivos a la propiedad si se indicó una.
+    if propiedad_id is not None:
+        from app.repositories import (
+            agregar_archivo_propiedad,
+            crear_trabajo_video,
+        )
+
+        crear_trabajo_video(
+            db,
+            job_id=job_id,
+            propiedad_id=propiedad_id,
+            estado="queued",
+            duracion_segundos=duracion_segundos,
+        )
+        for idx, sf in enumerate(saved_files):
+            agregar_archivo_propiedad(
+                db,
+                propiedad_id=propiedad_id,
+                nombre_servidor=Path(sf["path"]).name,
+                tipo=sf["type"],
+                orden=idx,
+                ruta_archivo=sf["path"],
+            )
+
     job_queue.submit(job_id)
     return JSONResponse(
         status_code=202,

@@ -24,6 +24,7 @@ class Settings:
     max_files: int
     max_file_mb: int
     font_file: str
+    database_url: str
     api_key: str
     cors_origins: tuple[str, ...]
 
@@ -37,6 +38,9 @@ def get_settings() -> Settings:
         font_file=os.environ.get(
             "FONT_FILE",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ),
+        database_url=os.environ.get(
+            "DATABASE_URL", "sqlite:///./data/properties.db"
         ),
         api_key=os.environ.get("OBSERVA1_API_KEY", "").strip(),
         cors_origins=tuple(
