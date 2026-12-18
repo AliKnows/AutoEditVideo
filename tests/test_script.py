@@ -64,6 +64,32 @@ def test_long_description_becomes_short_mobile_captions():
     assert all(scene["duration"] >= 2.5 for scene in scenes)
 
 
+def test_all_scene_lines_fit_mobile_width():
+    """CA10.1: cada línea de texto cabe en móvil (≤22 chars) y las frases
+    de cuerpo (no el titular de apertura) tienen ≤54 caracteres."""
+    scenes = script.generate_scenes(
+        "Casa amplia con jardín y excelente ubicación cerca de todos los servicios.",
+        {
+            "titulo": "Venta de casa de lujo en la ciudad",
+            "precio": "$250,000",
+            "ubicacion": "Colonia Centro",
+            "telefono": "+52 55 1234 5678",
+            "asesor": "Grima Romero Agente",
+            "frases": list(script.MARKETING_PHRASES),
+        },
+        target_duration=90,
+    )
+
+    assert scenes, "debe generarse al menos una escena"
+    for scene in scenes:
+        for line in scene["text"].splitlines():
+            assert len(line) <= script.MAX_LINE_WIDTH, line
+    for scene in scenes:
+        if scene["style"] != "hook":
+            flat = " ".join(scene["text"].split())
+            assert len(flat) <= script.MAX_SCENE_CHARS, flat
+
+
 def test_viral_scenes_include_hook_selected_phrases_and_contact():
     fields = {
         "titulo": "Venta de casa",

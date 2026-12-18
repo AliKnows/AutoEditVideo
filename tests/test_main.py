@@ -56,6 +56,12 @@ def test_health_config_and_index(isolated_app):
     assert "Crear mi video viral" in html.text
 
 
+def test_ui_grima_eliminada(isolated_app):
+    """La landing de marketing ajena al flujo de generación ya no se sirve."""
+    client, _ = isolated_app
+    assert client.get("/grima").status_code == 404
+
+
 def test_create_job_and_download_video(isolated_app):
     client, jobs_dir = isolated_app
 

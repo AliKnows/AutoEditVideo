@@ -166,7 +166,7 @@ def test_render_video_basic(tmp_path):
         {"path": str(img1), "type": "image"},
         {"path": str(img2), "type": "image"},
     ]
-    
+
     scenes = [
         {
             "text": "VENTA DE CASA\nOPORTUNIDAD ÚNICA",
