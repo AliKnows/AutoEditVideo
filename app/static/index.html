@@ -835,6 +835,27 @@
         })
         .catch(() => {});
 
+      async function readApiResponse(response) {
+        const body = await response.text();
+        let data = null;
+        try {
+          data = body ? JSON.parse(body) : null;
+        } catch (_) {
+          // Keep the original body so server and proxy errors remain visible.
+        }
+        if (!response.ok) {
+          const detail =
+            (data && typeof data.detail === "string" && data.detail) ||
+            body.trim() ||
+            `HTTP ${response.status}`;
+          throw new Error(`Error del servidor (HTTP ${response.status}): ${detail}`);
+        }
+        if (!data || typeof data !== "object") {
+          throw new Error("El servidor devolvió una respuesta vacía o no válida.");
+        }
+        return data;
+      }
+
       function showError(msg) {
         const normalized =
           msg === "Failed to fetch" || msg === "TypeError: Failed to fetch"
@@ -1062,10 +1083,7 @@
         const check = async () => {
           try {
             const resp = await fetch("/api/v1/jobs/" + encodeURIComponent(jobId));
-            const data = await resp.json();
-            if (!resp.ok) {
-              throw new Error(data.detail || "No se pudo consultar el estado del video.");
-            }
+            const data = await readApiResponse(resp);
 
             if (data.status === "queued") {
               showProgress("En cola...", "Tu solicitud está esperando turno para procesarse.");
@@ -1163,10 +1181,7 @@
             method: "POST",
             body: payload,
           });
-          const data = await resp.json();
-          if (!resp.ok) {
-            throw new Error(data.detail || "No se pudo iniciar la generación del video.");
-          }
+          const data = await readApiResponse(resp);
           pollJob(data.job_id);
         } catch (err) {
           hideProgress();
