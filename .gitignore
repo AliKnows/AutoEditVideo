@@ -13,6 +13,9 @@ data/
 
 # Entorno
 .env
+.env.*
+!.env.example
+publisher/data/
 
 # OS / editor
 .DS_Store

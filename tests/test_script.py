@@ -77,7 +77,7 @@ def test_all_scene_lines_fit_mobile_width():
             "asesor": "Grima Romero Agente",
             "frases": list(script.MARKETING_PHRASES),
         },
-        target_duration=90,
+        target_duration=45,
     )
 
     assert scenes, "debe generarse al menos una escena"
@@ -117,6 +117,29 @@ def test_viral_scenes_include_hook_selected_phrases_and_contact():
     assert all(scene["asesor"] == fields["asesor"] for scene in scenes)
 
 
+def test_custom_marketing_phrases_are_kept_in_the_script():
+    custom_phrase = "Cerca de lo que necesitas"
+    scenes = script.generate_scenes(
+        "",
+        {
+            "titulo": "Venta de casa",
+            "telefono": "978593996",
+            "frases": [custom_phrase],
+        },
+    )
+
+    assert custom_phrase.upper() in " ".join(
+        " ".join(scene["text"].split()) for scene in scenes
+    )
+
+    no_phrases = script.generate_scenes(
+        "", {"titulo": "Venta de casa", "telefono": "978593996", "frases": []}
+    )
+    assert "OPORTUNIDAD ÚNICA" not in " ".join(
+        " ".join(scene["text"].split()) for scene in no_phrases
+    )
+
+
 def test_hotel_is_supported_as_a_promotional_title():
     scenes = script.generate_scenes(
         "",
@@ -146,7 +169,7 @@ def test_optional_details_are_added_and_phone_closes_the_video():
     assert scenes[-1]["text"] == "+52 55 1234 5678"
 
 
-@pytest.mark.parametrize("target_duration", [60, 120])
+@pytest.mark.parametrize("target_duration", [30, 60])
 def test_long_promotional_script_matches_selected_duration(target_duration):
     description = " ".join(
         ["Casa amplia con jardín y excelente ubicación."] * 100

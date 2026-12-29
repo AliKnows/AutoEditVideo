@@ -70,6 +70,7 @@ def test_caption_filter_is_animated_white_text_without_background(tmp_path):
     static = render._build_drawtext_filter("/font.ttf", caption_file)
 
     assert "fontcolor=white" in animated
+    assert "0.550" in animated
     assert "borderw=" in animated
     assert "alpha=" in animated
     assert "lt(t\\," in animated
@@ -110,7 +111,9 @@ def test_contact_overlay_uses_persistent_phone_and_pulsing_watermark():
 
     assert "phone.txt" in overlay
     assert "advisor.txt" in overlay
-    assert "fontsize=44" in overlay
+    assert "fontsize='46+6*min(t/0.7\\,1)'" in overlay
+    assert "fontsize='52'" not in overlay
+    assert "-24*(1-t/0.65)" in overlay
     assert "fontsize=32" in overlay
     assert "alpha='if(lt(t\\," in overlay
     assert "mod(t\\,6)" in overlay
