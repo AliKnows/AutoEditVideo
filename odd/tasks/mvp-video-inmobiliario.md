@@ -19,7 +19,7 @@ Criterios de aceptación:
 - CA1.1 — Existe una página web que permite subir varios archivos (imágenes y/o videos) junto con una descripción en texto.
 - CA1.2 — Tras enviar, el sistema genera automáticamente un archivo de video reproducible.
 - CA1.3 — El video resultante es vertical 9:16 (por defecto 1080x1920).
-- CA1.4 — Duración objetivo seleccionable entre 60 y 120 segundos; el render ajusta escenas para alcanzar el tiempo elegido (L7).
+- CA1.4 — Duración objetivo seleccionable entre 30 y 60 segundos; el render ajusta escenas para alcanzar el tiempo elegido (L11).
 - CA1.5 — El video generado queda disponible para descargar desde la página.
 - CA1.6 — Al enviar el formulario, el servidor devuelve el `job_id`.
 - CA1.7 — La página consulta el estado del trabajo cada 2 s; estados posibles: `queued`, `processing`, `done`, `error`.
@@ -119,6 +119,7 @@ Cita literal:
 
 Criterios de aceptación:
 - CA11.1 — El formulario captura casa, departamento, terreno u hotel; ubicación, detalles adicionales opcionales, teléfono, asesor, descripción opcional y frases promocionales seleccionables; el precio solo se incluye si se activa.
+- CA11.6 — El usuario puede agregar y quitar frases promocionales; su lista personalizada se conserva en el navegador para futuros videos y las frases seleccionadas se aceptan en la API.
 - CA11.2 — El video abre con un título principal de mayor tamaño y un gancho seleccionado.
 - CA11.3 — El teléfono aparece solo como número en la parte superior; el asesor aparece como marca de agua animada durante todo el video.
 - CA11.4 — El guion ordena gancho, beneficios, datos del inmueble y llamada a la acción.
@@ -126,10 +127,10 @@ Criterios de aceptación:
 
 ### S12 — Duración objetivo configurable
 Cita literal:
-> "que se pueda gestionar el tiempo de 1min a 2min se pueda gestionar"
+> "que el video pueda durar entre 30sec y 1minuto"
 
 Criterios de aceptación:
-- CA12.1 — El formulario permite seleccionar una duración objetivo entre 60 y 120 segundos.
+- CA12.1 — El formulario permite seleccionar una duración objetivo entre 30 y 60 segundos.
 - CA12.2 — La API rechaza duraciones fuera del rango y guarda la selección con el trabajo.
 - CA12.3 — El guion repite escenas cuando falta material y ajusta su duración al objetivo, conservando el gancho, las frases elegidas, los datos del inmueble y la llamada a la acción.
 - CA12.4 — El video generado dura el tiempo seleccionado, con tolerancia de un segundo.
@@ -144,6 +145,7 @@ Criterios de aceptación:
 - CA13.3 — El teléfono se renderiza sin prefijo o etiqueta, en blanco con contorno y sombra para contraste.
 - CA13.4 — El asesor aparece y desaparece periódicamente como marca de agua sutil en posiciones seguras durante el video.
 - CA13.5 — El texto conserva blanco como color base y usa un acento cálido discreto para destacar frases.
+- CA13.6 — El teléfono de la parte superior usa una fuente un poco más grande y entra con un fundido, un leve desplazamiento y un zoom sutil.
 
 ### S14 — Detalles opcionales y cierre con teléfono
 Cita literal:
@@ -226,8 +228,8 @@ Criterios de aceptación:
 
 ### T12 — Duración objetivo configurable (L7)
 - Specs: S1 (CA1.4), S12
-- Alcance: exponer un control de 60–120 segundos; validar y guardar el objetivo en la API; repetir escenas y distribuir sus tiempos para alcanzar la duración seleccionada.
-- Verificación: pruebas deterministas para 60 y 120 segundos y validación de límites en la API.
+- Alcance: exponer un control de 30–60 segundos; validar y guardar el objetivo en la API; repetir escenas y distribuir sus tiempos para alcanzar la duración seleccionada.
+- Verificación: pruebas deterministas para 30 y 60 segundos y validación de límites en la API.
 
 ### T13 — Estilo y marca de agua (L8)
 - Specs: S10, S11, S13
@@ -243,6 +245,16 @@ Criterios de aceptación:
 - Specs: S13, S15
 - Alcance: centrar título y gancho con ancho de línea seguro; incluir la ubicación en la apertura y conservar el zoom progresivo.
 - Verificación: pruebas de segmentación, filtros de texto y render de una escena de apertura.
+
+### T16 — Biblioteca de frases promocionales personalizable (L12)
+- Specs: S11 (CA11.1/11.6)
+- Alcance: permitir agregar, quitar y restaurar frases; guardar la biblioteca en el navegador y aceptar frases personalizadas en la API y el guion.
+- Verificación: pruebas deterministas para frases personalizadas en guion/API y contenido de la interfaz.
+
+### T17 — Entrada sutil del teléfono superior (L13)
+- Specs: S11 (CA11.3), S13 (CA13.6)
+- Alcance: aumentar moderadamente el tamaño del teléfono y animar su entrada con fundido, desplazamiento corto y crecimiento progresivo.
+- Verificación: prueba determinista del filtro FFmpeg del overlay de contacto.
 
 ---
 
@@ -277,3 +289,15 @@ Criterios de aceptación:
 
 ### L10 — Título centrado, ubicación y teléfono sin etiqueta
 "en la imagen la letra del titulo de 'Venta de casa . oportunidad unica' tiene que estar mas al centro con sangria entre los bordes del texto y la pantalla, ademas que aparezca como zoom, el titulo, el nombre de venta de casa/terreno/departamento/hotel + el lugar la ubicacion, ademas corrige la parte de arriba del numero donde dice 'whatsap: [número omitido]' a únicamente el número, corrigelo y asegura la calidad" (Asociado a S13 y S15).
+
+### L11 — Duración, teléfono predeterminado y calidad visual
+"que el video pueda durar entre 30sec y 1minuto, que por defecto este escrito el numero de telefono de 978593996, y que el texto de los videos se vean mejor en definicion y con transiciones fluida"
+(Actualiza S12; el teléfono predeterminado es 978593996 y se suavizan las transiciones y la codificación del video.)
+
+### L12 — Biblioteca de frases editable y persistente
+"sobre las frases para destacar que se puedan agregar mas frases o quitar frases que no quieras ademas que se pueda personalizar las frases para futuros videos: dejar frases como: Oportunidad única, Invierte con visión, Listo para construir, Espacios para crecer, Una inversión inteligente, Ubicación estratégica, Cerca de lo que necesitas, Rodeado de oportunidades, Pensado para tu futuro, Invierte en tu futuro, Invierte hoy, construye mañana, con todas estas frases pero que se puedan personalizar otras frases mas y agregar y que sea persistente las frases que se quiera"
+(Asociado a S11 y T16; la lista inicial usa la ortografía corregida “Una inversión inteligente”.)
+
+### L13 — Teléfono superior más visible y animado
+"quiero que el numero que aparece en la parte superior sea un poco mas grande y tenga animaciones donde entra el numero de telefono mas grande que se note sutilmente"
+(Asociado a S11, S13 y T17.)

@@ -105,7 +105,16 @@
 
     .marketing-choices {
       display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 7px;
+    }
+
+    .phrase-item {
       flex-wrap: wrap;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       gap: 8px;
     }
 
@@ -120,6 +129,33 @@
       background: var(--surface-soft);
       font-size: 0.84rem;
       cursor: pointer;
+    }
+
+    .phrase-remove {
+      min-width: 34px;
+      min-height: 34px;
+      border: 1px solid var(--border);
+      border-radius: 50%;
+      color: var(--danger);
+      background: #fff;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .phrase-editor {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .phrase-editor input {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .phrase-library-actions {
+      margin-top: 8px;
     }
 
     .phrase-chip:has(input:checked) {
@@ -681,8 +717,8 @@
           </div>
 
           <div>
-            <label for="telefono">Teléfono / WhatsApp (aparecerá arriba)</label>
-            <input id="telefono" name="telefono" type="tel" placeholder="Ej. +52 55 1234 5678" required>
+            <label for="telefono">Teléfono (aparecerá arriba)</label>
+            <input id="telefono" name="telefono" type="tel" value="978593996" required>
           </div>
 
           <div>
@@ -695,9 +731,9 @@
               <span>Duración objetivo del video</span>
               <output class="duration-readout" id="duracionValor" for="duracion">1:00</output>
             </label>
-            <input id="duracion" name="duracion_segundos" type="range" min="60" max="120" step="5" value="60">
-            <div class="range-labels"><span>1 min</span><span>2 min</span></div>
-            <p class="hint">Ajusta el anuncio entre 1 y 2 minutos. Si falta material, se repetirán escenas para acercarse al tiempo elegido.</p>
+            <input id="duracion" name="duracion_segundos" type="range" min="30" max="60" step="5" value="60">
+            <div class="range-labels"><span>30 s</span><span>1 min</span></div>
+            <p class="hint">Ajusta el anuncio entre 30 segundos y 1 minuto. Si falta material, se repetirán escenas para completar el tiempo elegido.</p>
           </div>
 
           <div class="field-full">
@@ -727,8 +763,16 @@
 
           <fieldset class="field-full marketing-fieldset">
             <legend>Frases para destacar</legend>
-            <p class="hint">Elige los ganchos que mejor describen la propiedad.</p>
+            <p class="hint">Elige las frases para este video. Puedes agregar frases propias o quitar las que ya no quieras; la lista queda guardada en este navegador.</p>
             <div class="marketing-choices" id="marketingChoices" aria-live="polite"></div>
+            <div class="phrase-editor">
+              <input id="marketingPhraseInput" type="text" maxlength="54" placeholder="Escribe una frase nueva" aria-label="Frase promocional nueva">
+              <button type="button" class="btn-secondary" id="addMarketingPhrase">Agregar</button>
+            </div>
+            <div class="phrase-library-actions">
+              <button type="button" class="link-btn" id="marketingPhraseDefaults">Restaurar frases iniciales</button>
+              <span class="hint" id="marketingPhraseStatus" role="status"></span>
+            </div>
           </fieldset>
           </div>
       </section>
@@ -774,6 +818,10 @@
       const contextoInput = document.getElementById("contexto");
       const exampleBtn = document.getElementById("exampleBtn");
       const marketingChoices = document.getElementById("marketingChoices");
+      const marketingPhraseInput = document.getElementById("marketingPhraseInput");
+      const addMarketingPhrase = document.getElementById("addMarketingPhrase");
+      const marketingPhraseDefaults = document.getElementById("marketingPhraseDefaults");
+      const marketingPhraseStatus = document.getElementById("marketingPhraseStatus");
       const priceToggle = document.getElementById("mostrarPrecio");
       const priceInput = document.getElementById("precio");
       const durationInput = document.getElementById("duracion");
@@ -794,10 +842,36 @@
       let maxFileMb = 100;
       let selectedItems = []; // { file: File, url: string, kind: "image"|"video" }
       let pollTimer = null;
+      const marketingPhraseStorageKey = "observa1-marketing-phrases-v1";
+      let defaultMarketingPhrases = [];
+      let marketingPhraseLibrary = [];
+
+      function loadMarketingPhraseLibrary() {
+        try {
+          const stored = JSON.parse(localStorage.getItem(marketingPhraseStorageKey));
+          if (Array.isArray(stored)) {
+            return [...new Set(stored.filter((phrase) =>
+              typeof phrase === "string" && phrase.trim() && phrase.trim().length <= 54
+            ).map((phrase) => phrase.trim()))].slice(0, 30);
+          }
+        } catch (_) {}
+        return null;
+      }
+
+      function saveMarketingPhraseLibrary() {
+        try {
+          localStorage.setItem(marketingPhraseStorageKey, JSON.stringify(marketingPhraseLibrary));
+          marketingPhraseStatus.textContent = "Lista guardada para próximos videos.";
+        } catch (_) {
+          marketingPhraseStatus.textContent = "No se pudo guardar la lista en este navegador.";
+        }
+      }
 
       function renderMarketingChoices(phrases) {
         marketingChoices.textContent = "";
         phrases.forEach((phrase, index) => {
+          const item = document.createElement("div");
+          item.className = "phrase-item";
           const label = document.createElement("label");
           label.className = "phrase-chip";
           const input = document.createElement("input");
@@ -806,9 +880,59 @@
           input.value = phrase;
           input.checked = index === 0;
           label.append(input, document.createTextNode(phrase));
-          marketingChoices.appendChild(label);
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "phrase-remove";
+          remove.textContent = "×";
+          remove.setAttribute("aria-label", "Quitar frase: " + phrase);
+          remove.addEventListener("click", () => {
+            marketingPhraseLibrary = marketingPhraseLibrary.filter((entry) => entry !== phrase);
+            saveMarketingPhraseLibrary();
+            renderMarketingChoices(marketingPhraseLibrary);
+          });
+          item.append(label, remove);
+          marketingChoices.appendChild(item);
         });
       }
+
+      function addPhrase() {
+        const phrase = marketingPhraseInput.value.trim();
+        if (!phrase) {
+          marketingPhraseStatus.textContent = "Escribe una frase antes de agregarla.";
+          return;
+        }
+        if (phrase.length > 54) {
+          marketingPhraseStatus.textContent = "La frase puede tener hasta 54 caracteres.";
+          return;
+        }
+        if (marketingPhraseLibrary.some((entry) => entry.toLocaleLowerCase() === phrase.toLocaleLowerCase())) {
+          marketingPhraseStatus.textContent = "Esa frase ya está en tu lista.";
+          return;
+        }
+        if (marketingPhraseLibrary.length >= 30) {
+          marketingPhraseStatus.textContent = "Puedes guardar hasta 30 frases.";
+          return;
+        }
+        marketingPhraseLibrary.push(phrase);
+        saveMarketingPhraseLibrary();
+        renderMarketingChoices(marketingPhraseLibrary);
+        const phraseInputs = marketingChoices.querySelectorAll('input[name="frases"]');
+        if (phraseInputs.length) phraseInputs[phraseInputs.length - 1].checked = true;
+        marketingPhraseInput.value = "";
+      }
+
+      addMarketingPhrase.addEventListener("click", addPhrase);
+      marketingPhraseInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          addPhrase();
+        }
+      });
+      marketingPhraseDefaults.addEventListener("click", () => {
+        marketingPhraseLibrary = [...defaultMarketingPhrases];
+        saveMarketingPhraseLibrary();
+        renderMarketingChoices(marketingPhraseLibrary);
+      });
 
       // Cargar configuración desde el servidor
       fetch("/api/v1/config")
@@ -818,7 +942,9 @@
           maxFiles = cfg.max_files || 20;
           maxFileMb = cfg.max_file_mb || 100;
           if (Array.isArray(cfg.marketing_phrases)) {
-            renderMarketingChoices(cfg.marketing_phrases);
+            defaultMarketingPhrases = cfg.marketing_phrases;
+            marketingPhraseLibrary = loadMarketingPhraseLibrary() ?? [...defaultMarketingPhrases];
+            renderMarketingChoices(marketingPhraseLibrary);
           }
           limitsHint.textContent =
             "Formatos: JPG, JPEG, PNG, WEBP, MP4, MOV · Máx. " +

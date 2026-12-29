@@ -41,7 +41,7 @@ def test_crear_propiedad_endpoint(tmp_path):
             "descripcion": "Casa amplia con jardín.",
             "detalles": "3 recámaras, 2 baños.",
             "frases": ["Oportunidad única"],
-            "duracion_segundos": 90,
+            "duracion_segundos": 45,
         },
     )
     assert resp.status_code == 201, resp.text
@@ -83,7 +83,7 @@ def test_crear_propiedad_duracion_fuera_de_rango(tmp_path):
         },
     )
     assert resp.status_code == 400
-    assert "entre 60 y 120 segundos" in resp.json()["detail"]
+    assert "entre 30 y 60 segundos" in resp.json()["detail"]
 
 
 def test_listar_propiedades_con_filtros_y_orden(tmp_path):

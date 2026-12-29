@@ -42,6 +42,7 @@ def test_health_config_and_index(isolated_app):
     assert cfg.json()["max_files"] == 20
     assert "ai" in cfg.json()
     assert "Oportunidad única" in cfg.json()["marketing_phrases"]
+    assert "Invierte hoy, construye mañana" in cfg.json()["marketing_phrases"]
 
     html = client.get("/")
     assert html.status_code == 200
@@ -50,9 +51,12 @@ def test_health_config_and_index(isolated_app):
     assert "Detalles adicionales (opcional)" in html.text
     assert "Mostrar precio" in html.text
     assert "Duración objetivo del video" in html.text
-    assert 'min="60" max="120"' in html.text
+    assert 'min="30" max="60"' in html.text
+    assert 'value="978593996"' in html.text
     assert 'value="Venta de hotel">Venta de hotel</option>' in html.text
     assert "marketingChoices" in html.text
+    assert "marketingPhraseInput" in html.text
+    assert "marketingPhraseDefaults" in html.text
     assert "Crear mi video viral" in html.text
 
 
@@ -73,8 +77,12 @@ def test_create_job_and_download_video(isolated_app):
             "precio": "$180,000",
             "asesor": "Grima Romero Agente",
             "detalles": "Terreno plano con servicios a pie de calle.",
-            "frases": ["Oportunidad única", "Bienestar para tu familia"],
-            "duracion_segundos": "90",
+            "frases": [
+                "Oportunidad única",
+                "Cerca de lo que necesitas",
+                "Bienestar para tu familia",
+            ],
+            "duracion_segundos": "45",
         },
         files=[
             ("files", ("../../hacked.jpg", JPEG_BYTES, "image/jpeg")),
@@ -91,9 +99,11 @@ def test_create_job_and_download_video(isolated_app):
     assert saved_fields["detalles"] == "Terreno plano con servicios a pie de calle."
     assert saved_fields["frases"] == [
         "Oportunidad única",
+        "Cerca de lo que necesitas",
         "Bienestar para tu familia",
     ]
-    assert saved_fields["duracion_segundos"] == 90
+    assert saved_fields["duracion_segundos"] == 45
+    assert saved_fields["telefono"] == "978593996"
 
     main.job_queue.join()
 
@@ -190,17 +200,17 @@ def test_rejects_missing_context_and_invalid_job_id(isolated_app):
     assert client.get("/api/jobs/00000000-0000-4000-8000-000000000000").status_code == 404
 
 
-def test_rejects_duration_outside_one_to_two_minutes(isolated_app):
+def test_rejects_duration_outside_thirty_to_sixty_seconds(isolated_app):
     client, _ = isolated_app
 
     resp = client.post(
         "/api/jobs",
-        data={"titulo": "Venta de casa", "duracion_segundos": "121"},
+        data={"titulo": "Venta de casa", "duracion_segundos": "61"},
         files=[("files", ("a.jpg", JPEG_BYTES, "image/jpeg"))],
     )
 
     assert resp.status_code == 400
-    assert "entre 60 y 120 segundos" in resp.json()["detail"]
+    assert "entre 30 y 60 segundos" in resp.json()["detail"]
 
 
 def test_versioned_api_health_and_openapi(isolated_app):

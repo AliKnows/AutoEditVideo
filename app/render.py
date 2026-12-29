@@ -1,6 +1,6 @@
 """Render de video compacto con FFmpeg.
 
-Genera videos verticales 9:16 (1080x1920, 60–120 s) con efectos de zoom/pan
+Genera videos verticales 9:16 (1080x1920, 30–60 s) con efectos de zoom/pan
 (Ken Burns), texto legible superpuesto y fotogramas de depuración (S9).
 No importa ni depende de FastAPI (S6).
 """
@@ -201,11 +201,11 @@ def render_video(
                     "-preset",
                     os.environ.get("VIDEO_PRESET", "veryfast"),
                     "-crf",
-                    os.environ.get("VIDEO_CRF", "26"),
+                    os.environ.get("VIDEO_CRF", "20"),
                     "-maxrate",
-                    "2500k",
-                    "-bufsize",
                     "5000k",
+                    "-bufsize",
+                    "10000k",
                 ]
             )
         elif encoder == "mpeg4":
@@ -320,7 +320,7 @@ def _build_drawtext_filter(
     border_width = 5 if style == "closing" else 4
     animation = ""
     if duration is not None:
-        fade = min(0.35, duration / 4)
+        fade = min(0.55, duration / 4)
         fade_out_start = duration - fade
         alpha = (
             f"if(lt(t\\,{fade:.3f})\\,t/{fade:.3f}\\,"
@@ -357,14 +357,16 @@ def _build_contact_overlay_filter(
     overlays: list[str] = []
     if phone_file is not None:
         y = "h*0.055"
+        phone_fontsize = "52"
         alpha = ""
         if animated:
-            y += "+if(lt(t\\,0.55)\\,-30*(1-t/0.55)\\,0)"
-            alpha = ":alpha='if(lt(t\\,0.55)\\,t/0.55\\,1)'"
+            phone_fontsize = "46+6*min(t/0.7\\,1)"
+            y += "+if(lt(t\\,0.65)\\,-24*(1-t/0.65)\\,0)"
+            alpha = ":alpha='if(lt(t\\,0.65)\\,t/0.65\\,1)'"
         overlays.append(
             f"drawtext=fontfile='{safe_font}':"
             f"textfile='{_escape_ffmpeg_path(phone_file)}':expansion=none:"
-            f"fontcolor=white:fontsize=44:line_spacing=4:"
+            f"fontcolor=white:fontsize='{phone_fontsize}':line_spacing=4:"
             f"borderw=4:bordercolor=black@0.82:"
             f"shadowcolor=black@0.82:shadowx=0:shadowy=4:"
             f"x='max(108,(w-text_w)/2)':y='{y}'{alpha}"

@@ -48,10 +48,10 @@ def crear_propiedad_endpoint(
                 f"{', '.join(sorted(ALLOWED_TIPOS))}."
             ),
         )
-    if not (60 <= datos.duracion_segundos <= 120):
+    if not (30 <= datos.duracion_segundos <= 60):
         raise HTTPException(
             status_code=400,
-            detail="La duración debe estar entre 60 y 120 segundos.",
+            detail="La duración debe estar entre 30 y 60 segundos.",
         )
     obj = repositories.crear_propiedad(
         db,

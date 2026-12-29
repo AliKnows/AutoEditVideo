@@ -112,7 +112,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 app = FastAPI(
     title="Observa1 — Video Vertical Automático",
     description="API REST para generar videos inmobiliarios verticales.",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -238,7 +238,7 @@ async def create_video_job(
     precio: str = Form(""),
     ubicacion: str = Form(""),
     detalles: str = Form(""),
-    telefono: str = Form(""),
+    telefono: str = Form(script.DEFAULT_PHONE),
     asesor: str = Form(script.DEFAULT_ADVISOR),
     frases: list[str] | None = Form(None),
     duracion_segundos: int = Form(script.MIN_TOTAL_SECONDS),
@@ -272,7 +272,7 @@ async def create_video_job(
     if not script.MIN_TOTAL_SECONDS <= duracion_segundos <= script.MAX_TOTAL_SECONDS:
         raise HTTPException(
             status_code=400,
-            detail="La duración debe estar entre 60 y 120 segundos.",
+            detail="La duración debe estar entre 30 y 60 segundos.",
         )
 
     if propiedad_id is not None:
@@ -292,13 +292,13 @@ async def create_video_job(
         "precio": precio.strip(),
         "ubicacion": ubicacion.strip(),
         "detalles": detalles.strip(),
-        "telefono": telefono.strip(),
+        "telefono": telefono.strip() or script.DEFAULT_PHONE,
         "asesor": asesor.strip() or script.DEFAULT_ADVISOR,
         "frases": [
-            phrase
+            phrase.strip()
             for phrase in (frases or [])
-            if phrase in script.MARKETING_PHRASES
-        ],
+            if phrase.strip() and len(phrase.strip()) <= script.MAX_SCENE_CHARS
+        ][:script.MAX_MARKETING_PHRASES],
         "duracion_segundos": duracion_segundos,
         "propiedad_id": propiedad_id,
     }

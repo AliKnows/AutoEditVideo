@@ -19,11 +19,12 @@ import httpx
 
 MAX_LINE_WIDTH = 22
 MAX_SCENE_CHARS = 54
-MIN_TOTAL_SECONDS = 60
-MAX_TOTAL_SECONDS = 120
+MIN_TOTAL_SECONDS = 30
+MAX_TOTAL_SECONDS = 60
 TARGET_SCENE_SECONDS = 4.5
 MAX_SCENES = 30
 DEFAULT_ADVISOR = "Grima Romero Agente"
+DEFAULT_PHONE = "978593996"
 MARKETING_PHRASES = (
     "Oportunidad única",
     "Invierte con visión",
@@ -31,11 +32,19 @@ MARKETING_PHRASES = (
     "Bienestar para tu familia",
     "Un hogar acogedor",
     "Ubicación privilegiada",
+    "Listo para construir",
     "Espacios para crecer",
+    "Una inversión inteligente",
+    "Ubicación estratégica",
+    "Cerca de lo que necesitas",
+    "Rodeado de oportunidades",
+    "Pensado para tu futuro",
+    "Invierte en tu futuro",
+    "Invierte hoy, construye mañana",
     "Tu próximo hogar",
     "Ideal para una nueva etapa",
-    "Listo para construir",
 )
+MAX_MARKETING_PHRASES = 30
 
 
 def get_ai_status() -> dict[str, Any]:
@@ -69,13 +78,13 @@ def generate_scenes(
         description: Cadena de texto libre (Contexto / descripción).
         fields: Diccionario opcional con título, precio, ubicación, teléfono.
         num_files: Cantidad de archivos cargados para asegurar cobertura visual.
-        target_duration: Duración objetivo del video, entre 60 y 120 segundos.
+        target_duration: Duración objetivo del video, entre 30 y 60 segundos.
 
     Returns:
         Lista de diccionarios con 'text' y 'duration'.
     """
     if not MIN_TOTAL_SECONDS <= target_duration <= MAX_TOTAL_SECONDS:
-        raise ValueError("La duración debe estar entre 60 y 120 segundos.")
+        raise ValueError("La duración debe estar entre 30 y 60 segundos.")
 
     fields = fields or {}
     scenes: list[dict[str, Any]] = []
@@ -86,7 +95,7 @@ def generate_scenes(
     precio = str(fields.get("precio") or "").strip()
     ubicacion = str(fields.get("ubicacion") or "").strip()
     detalles = str(fields.get("detalles") or "").strip()
-    telefono = " ".join(str(fields.get("telefono") or "").split())
+    telefono = " ".join(str(fields.get("telefono") or DEFAULT_PHONE).split())
     asesor = (
         " ".join(str(fields.get("asesor") or DEFAULT_ADVISOR).split())
         or DEFAULT_ADVISOR
@@ -94,17 +103,16 @@ def generate_scenes(
     raw_phrases = fields.get("frases") or []
     if isinstance(raw_phrases, str):
         raw_phrases = [raw_phrases]
-    allowed_phrases = set(MARKETING_PHRASES)
     selected_phrases = list(
         dict.fromkeys(
             str(phrase).strip()
             for phrase in raw_phrases
-            if str(phrase).strip() in allowed_phrases
+            if str(phrase).strip() and len(str(phrase).strip()) <= MAX_SCENE_CHARS
         )
-    )
+    )[:MAX_MARKETING_PHRASES]
 
     # 1. Gancho inicial: tipo de propiedad y frase de impacto.
-    hook_phrase = selected_phrases[0] if selected_phrases else "Oportunidad única"
+    hook_phrase = selected_phrases[0] if selected_phrases else ""
     title_text = _wrap_text(titulo.upper(), width=14)
     location_text = _wrap_text(f"EN {ubicacion.upper()}", width=22) if ubicacion else ""
     hook_text = _wrap_text(hook_phrase.upper(), width=14)
