@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  test-generator:
-    name: Tests del generador
+  test-generator-and-publisher:
+    name: Ejecutar suites de pruebas
     runs-on: ubuntu-latest
     container:
       image: python:3.12-slim
@@ -33,7 +33,7 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Instalar dependencias Python
+      - name: Instalar dependencias Python (generador)
         run: |
           pip install -r requirements.txt -r requirements-dev.txt
 
@@ -46,35 +46,7 @@ jobs:
           MAX_FILE_MB: "100"
           FONT_FILE: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
 
-      - name: Subir resultados de pruebas
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: generador-test-results
-          path: |
-            .pytest_cache/
-            data/
-
-  test-publisher:
-    name: Tests del Publisher
-    runs-on: ubuntu-latest
-    container:
-      image: python:3.12-slim
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Instalar dependencias del sistema
-        run: |
-          apt-get update && apt-get install -y ffmpeg git
-
-      - name: Configurar Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Instalar dependencias Python
+      - name: Instalar dependencias Python (publisher)
         run: |
           cd publisher && pip install -r requirements.txt pytest==9.2.0 pytest-asyncio
 
@@ -85,12 +57,76 @@ jobs:
           ENVIRONMENT: test
           PUBLISHER_DATABASE: /tmp/publisher-test.sqlite3
           PUBLISHER_API_KEY: test-key-for-ci-only
-          TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY || 'test-encryption-key-not-for-production' }}
+          TOKEN_ENCRYPTION_KEY: test-encryption-key-not-for-production
 
       - name: Subir resultados de pruebas
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: publisher-test-results
+          name: test-results
           path: |
+            .pytest_cache/
             publisher/.pytest_cache/
+
+  docker-compose-check:
+    name: Validar y arrancar Docker Compose
+    needs: test-generator-and-publisher
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generar secretos ficticios para CI (no se suben a Git)
+        run: |
+          echo "BUFFER_API_KEY=$(openssl rand -hex 32)" >> $GITHUB_ENV
+          echo "BUFFER_BASE_URL=https://api.buffer.com" >> $GITHUB_ENV
+          echo "BUFFER_ORGANIZATION_ID=ci-org-$(openssl rand -hex 8)" >> $GITHUB_ENV
+          echo "PUBLISHER_API_KEY=$(openssl rand -hex 32)" >> $GITHUB_ENV
+          echo "PUBLISHER_UI_PASSWORD=$(openssl rand -hex 16)" >> $GITHUB_ENV
+          echo "PUBLISHER_UI_SESSION_SECRET=$(openssl rand -hex 32)" >> $GITHUB_ENV
+          echo "OBSERVA1_API_KEY=$(openssl rand -hex 32)" >> $GITHUB_ENV
+          echo "ENVIRONMENT=test" >> $GITHUB_ENV
+
+      - name: Validar docker compose config (generador)
+        run: docker compose config
+
+      - name: Validar docker compose config (Publisher)
+        run: docker compose -f publisher/docker-compose.yml config
+
+      - name: Construir imágenes Docker
+        run: docker compose build
+
+      - name: Levantar servicios Docker Compose
+        run: docker compose up -d
+
+      - name: Verificar red observa1_internal
+        run: |
+          docker network inspect observa1_internal >/dev/null 2>&1 \
+            && echo "Red observa1_internal existe" \
+            || { echo "Red observa1_internal NO existe"; docker network ls; exit 1; }
+
+      - name: Verificar healthcheck del generador (puerto 8000)
+        run: |
+          for i in $(seq 1 30); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://127.0.0.1:8000/health/ready || echo "000")
+            if [ "$STATUS" = "200" ]; then echo "Generador saludable"; exit 0; fi
+            echo "Esperando generador... ($i/30)"
+            sleep 2
+          done
+          echo "Generador no alcanzó healthy"; docker compose logs web; exit 1
+
+      - name: Verificar healthcheck del Publisher (puerto 8100)
+        run: |
+          for i in $(seq 1 30); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://127.0.0.1:8100/health || echo "000")
+            if [ "$STATUS" = "200" ]; then echo "Publisher saludable"; exit 0; fi
+            echo "Esperando Publisher... ($i/30)"
+            sleep 2
+          done
+          echo "Publisher no alcanzó healthy"; docker compose -f publisher/docker-compose.yml logs publisher; exit 1
+
+      - name: Apagar servicios
+        if: always()
+        run: |
+          docker compose -f publisher/docker-compose.yml down 2>/dev/null || true
+          docker compose down 2>/dev/null || true
