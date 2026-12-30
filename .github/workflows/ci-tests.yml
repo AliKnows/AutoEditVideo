@@ -1,0 +1,96 @@
+name: CI Tests
+
+on:
+  push:
+    branches: [main, develop, feat/tiktok-ui-draft-flow]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-generator:
+    name: Tests del generador
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.12-slim
+    services:
+      ffmpeg:
+        image: jrottenberg/ffmpeg:7.1-ubuntu22
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias del sistema
+        run: |
+          apt-get update && apt-get install -y ffmpeg fonts-dejavu-core git
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependencias Python
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Ejecutar pruebas del generador
+        run: pytest -q
+        env:
+          ENVIRONMENT: test
+          JOBS_DIR: /tmp/test-jobs
+          MAX_FILES: "20"
+          MAX_FILE_MB: "100"
+          FONT_FILE: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+
+      - name: Subir resultados de pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: generador-test-results
+          path: |
+            .pytest_cache/
+            data/
+
+  test-publisher:
+    name: Tests del Publisher
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.12-slim
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias del sistema
+        run: |
+          apt-get update && apt-get install -y ffmpeg git
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependencias Python
+        run: |
+          cd publisher && pip install -r requirements.txt pytest==9.2.0 pytest-asyncio
+
+      - name: Ejecutar pruebas del Publisher
+        run: pytest -q
+        working-directory: publisher
+        env:
+          ENVIRONMENT: test
+          PUBLISHER_DATABASE: /tmp/publisher-test.sqlite3
+          PUBLISHER_API_KEY: test-key-for-ci-only
+          TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY || 'test-encryption-key-not-for-production' }}
+
+      - name: Subir resultados de pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: publisher-test-results
+          path: |
+            publisher/.pytest_cache/

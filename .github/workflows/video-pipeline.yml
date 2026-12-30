@@ -1,0 +1,85 @@
+name: Video Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "ID del trabajo de video a procesar (opcional)"
+        required: false
+      force_regenerate:
+        description: "Forzar regeneración aunque ya exista"
+        required: false
+        default: "false"
+  schedule:
+    - cron: "0 */6 * * *"
+  repository_dispatch:
+    types: [video-ready]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-prepare:
+    name: Validar y preparar video
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.12-slim
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias del sistema
+        run: |
+          apt-get update && apt-get install -y ffmpeg ffprobe fonts-dejavu-core curl
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias Python
+        run: |
+          pip install -r requirements.txt
+
+      - name: Obtener operación ID
+        id: op-id
+        run: |
+          OP_ID="${{ github.event.client_payload.operation_id || github.run_id }}"
+          echo "operation_id=$OP_ID" >> $GITHUB_OUTPUT
+
+      - name: Validar que el backend esté disponible
+        id: health-check
+        run: |
+          BACKEND_URL="${{ vars.BACKEND_API_URL || 'http://localhost:8000' }}"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BACKEND_URL/health" || echo "000")
+          if [ "$STATUS" != "200" ]; then
+            echo "Backend no disponible (HTTP $STATUS)"
+            exit 1
+          fi
+          echo "Backend disponible"
+
+      - name: Listar videos terminados
+        id: list-videos
+        run: |
+          BACKEND_URL="${{ vars.BACKEND_API_URL || 'http://localhost:8000' }}"
+          BACKEND_TOKEN="${{ secrets.BACKEND_API_TOKEN }}"
+          JOB_ID="${{ inputs.job_id || '' }}"
+          
+          if [ -n "$JOB_ID" ]; then
+            RESPONSE=$(curl -s -H "X-Observa1-Api-Key: $BACKEND_TOKEN" "$BACKEND_URL/api/v1/jobs/$JOB_ID")
+          else
+            RESPONSE=$(curl -s -H "X-Observa1-Api-Key: $BACKEND_TOKEN" "$BACKEND_URL/api/v1/config")
+          fi
+          echo "$RESPONSE"
+          echo "response=$(echo "$RESPONSE" | base64 -w 0)" >> $GITHUB_OUTPUT
+
+      - name: Validar duración (30-60 segundos)
+        id: validate-duration
+        run: |
+          echo "Validación de duración delegada al backend y Publisher"
+          echo "Rango aceptado: 30-60 segundos (inclusive)"
+
+      - name: Registrar operación
+        run: |
+          echo "Operación ${{ steps.op-id.outputs.operation_id }} iniciada para video pipeline"
+          echo "Workflow: ${{ github.workflow }} - Run: ${{ github.run_id }}"

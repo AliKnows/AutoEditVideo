@@ -1,0 +1,202 @@
+name: Buffer Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "ID del trabajo de video (UUID v4)"
+        required: true
+      channel_id:
+        description: "ID del canal de Buffer (TikTok)"
+        required: true
+      text:
+        description: "Texto de la publicación"
+        required: false
+        default: ""
+      method:
+        description: "Modalidad de publicación"
+        required: false
+        default: "automatic"
+        type: choice
+        options:
+          - automatic
+          - notification
+  repository_dispatch:
+    types: [buffer-upload-requested]
+  schedule:
+    - cron: "0 */4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  upload-and-publish:
+    name: Subir medio y crear publicación en Buffer
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.12-slim
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias del sistema
+        run: |
+          apt-get update && apt-get install -y ffmpeg ffprobe curl
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias Python
+        run: |
+          pip install -r requirements.txt httpx
+
+      - name: Validar secretos requeridos
+        id: validate-secrets
+        run: |
+          MISSING=""
+          [ -z "${{ secrets.BUFFER_API_KEY }}" ] && MISSING="$MISSING BUFFER_API_KEY"
+          [ -z "${{ secrets.PUBLISHER_API_KEY }}" ] && MISSING="$MISSING PUBLISHER_API_KEY"
+          if [ -n "$MISSING" ]; then
+            echo "Secretos faltantes:$MISSING"
+            exit 1
+          fi
+          echo "Secretos configurados"
+
+      - name: Obtener IDs de operación
+        id: op-ids
+        run: |
+          JOB_ID="${{ inputs.job_id || github.event.client_payload.job_id }}"
+          CHANNEL_ID="${{ inputs.channel_id || github.event.client_payload.channel_id }}"
+          OP_ID="${{ github.event.client_payload.operation_id || github.run_id }}"
+          echo "job_id=$JOB_ID" >> $GITHUB_OUTPUT
+          echo "channel_id=$CHANNEL_ID" >> $GITHUB_OUTPUT
+          echo "operation_id=$OP_ID" >> $GITHUB_OUTPUT
+
+      - name: Verificar idempotencia (evitar duplicados)
+        id: idempotency
+        run: |
+          PUBLISHER_URL="${{ vars.PUBLISHER_BASE_URL || 'http://localhost:8100' }}"
+          PUBLISHER_TOKEN="${{ secrets.PUBLISHER_API_KEY }}"
+          JOB_ID="${{ steps.op-ids.outputs.job_id }}"
+          
+          # Consultar si ya existe una publicación para este job
+          RESPONSE=$(curl -s -o /tmp/pub_response.txt -w "%{http_code}" \
+            -H "X-Publisher-Api-Key: $PUBLISHER_TOKEN" \
+            "$PUBLISHER_URL/buffer/publications" || echo "000")
+          
+          if [ "$RESPONSE" = "200" ]; then
+            EXISTING=$(grep -c "$JOB_ID" /tmp/pub_response.txt || true)
+            if [ "$EXISTING" -gt 0 ]; then
+              echo "Ya existe una publicación para el job $JOB_ID (idempotente)"
+              echo "skipped=true" >> $GITHUB_OUTPUT
+              exit 0
+            fi
+          fi
+          echo "skipped=false" >> $GITHUB_OUTPUT
+
+      - name: Descargar video del backend
+        if: steps.idempotency.outputs.skipped == 'false'
+        id: download-video
+        run: |
+          BACKEND_URL="${{ vars.BACKEND_API_URL || 'http://localhost:8000' }}"
+          BACKEND_TOKEN="${{ secrets.BACKEND_API_TOKEN }}"
+          JOB_ID="${{ steps.op-ids.outputs.job_id }}"
+          
+          STATUS=$(curl -s -o /tmp/video_status.json -w "%{http_code}" \
+            -H "X-Observa1-Api-Key: $BACKEND_TOKEN" \
+            "$BACKEND_URL/api/v1/jobs/$JOB_ID")
+          
+          if [ "$STATUS" != "200" ]; then
+            echo "No se pudo obtener el estado del job (HTTP $STATUS)"
+            exit 1
+          fi
+          
+          VIDEO_URL=$(python3 -c "import json; d=json.load(open('/tmp/video_status.json')); print(d.get('video_url',''))")
+          if [ -z "$VIDEO_URL" ]; then
+            echo "El video no está listo (sin video_url)"
+            exit 1
+          fi
+          
+          curl -sL -o /tmp/video.mp4 \
+            -H "X-Observa1-Api-Key: $BACKEND_TOKEN" \
+            "$BACKEND_URL$VIDEO_URL"
+          
+          VIDEO_SIZE=$(stat -c%s /tmp/video.mp4)
+          echo "video_size=$VIDEO_SIZE" >> $GITHUB_OUTPUT
+          echo "video_path=/tmp/video.mp4" >> $GITHUB_OUTPUT
+
+      - name: Validar duración (30-60 segundos)
+        if: steps.idempotency.outputs.skipped == 'false'
+        id: validate-duration
+        run: |
+          DURATION=$(ffprobe -v error -select_streams v:0 -show_entries format=duration -of csv=p=0 /tmp/video.mp4 2>/dev/null || echo "0")
+          DURATION_INT=${DURATION%.*}
+          echo "duration=$DURATION_INT" >> $GITHUB_OUTPUT
+          
+          if [ "$DURATION_INT" -lt 30 ] || [ "$DURATION_INT" -gt 60 ]; then
+            echo "Duración fuera de rango: ${DURATION_INT}s (debe ser 30-60s)"
+            exit 1
+          fi
+          echo "Duración válida: ${DURATION_INT}s"
+
+      - name: Validar formato y códec
+        if: steps.idempotency.outputs.skipped == 'false'
+        run: |
+          FORMAT=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/video.mp4 2>/dev/null || echo "unknown")
+          echo "Códec: $FORMAT"
+          case "$FORMAT" in
+            h264|hevc|vp8|vp9) echo "Códec compatible con TikTok" ;;
+            *) echo "Códec no compatible: $FORMAT"; exit 1 ;;
+          esac
+
+      - name: Crear publicación en Buffer
+        if: steps.idempotency.outputs.skipped == 'false'
+        id: create-publication
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+        run: |
+          PUBLISHER_URL="${{ vars.PUBLISHER_BASE_URL || 'http://localhost:8100' }}"
+          PUBLISHER_TOKEN="${{ secrets.PUBLISHER_API_KEY }}"
+          JOB_ID="${{ steps.op-ids.outputs.job_id }}"
+          CHANNEL_ID="${{ steps.op-ids.outputs.channel_id }}"
+          TEXT="${{ inputs.text || github.event.client_payload.text || '' }}"
+          METHOD="${{ inputs.method || github.event.client_payload.method || 'automatic' }}"
+          VIDEO_PATH="${{ steps.download-video.outputs.video_path }}"
+          VIDEO_SIZE="${{ steps.download-video.outputs.video_size }}"
+          
+          RESPONSE=$(curl -s -o /tmp/pub_create_response.txt -w "%{http_code}" \
+            -X POST "$PUBLISHER_URL/buffer/publications" \
+            -H "X-Publisher-Api-Key: $PUBLISHER_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"channel_id\": \"$CHANNEL_ID\",
+              \"local_job_id\": \"$JOB_ID\",
+              \"local_video_path\": \"$VIDEO_PATH\",
+              \"video_size_bytes\": $VIDEO_SIZE,
+              \"video_mime_type\": \"video/mp4\",
+              \"text\": \"$TEXT\",
+              \"method\": \"$METHOD\"
+            }")
+          
+          echo "$RESPONSE"
+          cat /tmp/pub_create_response.txt
+          
+          if [ "$RESPONSE" != "202" ]; then
+            echo "Error creando publicación (HTTP $RESPONSE)"
+            exit 1
+          fi
+          
+          PUB_ID=$(python3 -c "import json; d=json.load(open('/tmp/pub_create_response.txt')); print(d.get('publication_id',''))")
+          echo "publication_id=$PUB_ID" >> $GITHUB_OUTPUT
+
+      - name: Limpiar archivo temporal
+        if: always()
+        run: |
+          rm -f /tmp/video.mp4 /tmp/video_status.json /tmp/pub_create_response.txt /tmp/pub_response.txt
+
+      - name: Registrar resultado
+        run: |
+          echo "Operación ${{ steps.op-ids.outputs.operation_id }} completada"
+          echo "Publicación: ${{ steps.create-publication.outputs.publication_id || 'omitida (idempotente)' }}"

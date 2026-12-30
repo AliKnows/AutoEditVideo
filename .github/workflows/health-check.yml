@@ -1,0 +1,60 @@
+name: Health Check
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-services:
+    name: Verificar estado de servicios
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verificar backend (generador)
+        id: backend-health
+        run: |
+          BACKEND_URL="${{ vars.BACKEND_API_URL || 'http://localhost:8000' }}"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$BACKEND_URL/health" || echo "000")
+          echo "Backend HTTP: $STATUS"
+          echo "status=$STATUS" >> $GITHUB_OUTPUT
+          if [ "$STATUS" != "200" ]; then
+            echo "Backend no disponible"
+            exit 1
+          fi
+
+      - name: Verificar Publisher
+        id: publisher-health
+        run: |
+          PUBLISHER_URL="${{ vars.PUBLISHER_BASE_URL || 'http://localhost:8100' }}"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$PUBLISHER_URL/health" || echo "000")
+          echo "Publisher HTTP: $STATUS"
+          echo "status=$STATUS" >> $GITHUB_OUTPUT
+          if [ "$STATUS" != "200" ]; then
+            echo "Publisher no disponible"
+            exit 1
+          fi
+
+      - name: Verificar conectividad con Buffer API
+        id: buffer-health
+        run: |
+          [ -z "${{ secrets.BUFFER_API_KEY }}" ] && echo "BUFFER_API_KEY no configurada, saltando verificación remota" && exit 0
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 \
+            -H "Authorization: Bearer ${{ secrets.BUFFER_API_KEY }}" \
+            "https://api.bufferapp.com/1/user.json" || echo "000")
+          echo "Buffer API HTTP: $STATUS"
+          if [ "$STATUS" != "200" ]; then
+            echo "Buffer API no disponible o credenciales inválidas (HTTP $STATUS)"
+            exit 1
+          fi
+
+      - name: Registrar resultado
+        run: |
+          echo "Health check completado - ${{ github.run_id }}"
+          echo "Backend: ${{ steps.backend-health.outputs.status }}"
+          echo "Publisher: ${{ steps.publisher-health.outputs.status }}"
