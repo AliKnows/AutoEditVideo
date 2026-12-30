@@ -1,9 +1,9 @@
-"""L\u00f3gica de negocio para publicaciones a trav\u00e9s de Buffer.
+"""L\u00f3gica de negocio para publicaciones a trav\u00e9s de Buffer (GraphQL).
 
 Coordina:
 1. Validaci\u00f3n de duraci\u00f3n del video (30-60 segundos).
-2. Subida de recurso multimedia a Buffer.
-3. Creaci\u00f3n de publicaci\u00f3n (cola autom\u00e1tica o programada).
+2. Subida de recurso multimedia a Buffer (protocolo tus).
+3. Creaci\u00f3n de publicaci\u00f3n (post) en Buffer.
 4. Sincronizaci\u00f3n de estados con Buffer.
 5. Idempotencia y prevenci\u00f3n de duplicados.
 """
@@ -42,7 +42,7 @@ class BufferServiceError(RuntimeError):
 
 
 class BufferService:
-    """Servicio de publicaci\u00f3n mediante Buffer.
+    """Servicio de publicaci\u00f3n mediante Buffer (GraphQL).
 
     Args:
         client: Cliente de Buffer API configurado.
@@ -83,18 +83,27 @@ class BufferService:
     async def verify_connection(self) -> dict[str, Any]:
         """Verifica credenciales de Buffer y retorna estado de conexi\u00f3n."""
         try:
-            user = await self.client.verify_credentials()
+            account = await self.client.get_account()
+            orgs = account.get("organizations", [])
             return {
                 "connected": True,
                 "provider": "buffer",
-                "user": user,
+                "account": {
+                    "id": account.get("id", ""),
+                    "name": account.get("name", ""),
+                    "email": account.get("email", ""),
+                },
+                "organizations": [
+                    {"id": o.get("id", ""), "name": o.get("name", "")} for o in orgs
+                ],
                 "error": None,
             }
         except BufferClientError as exc:
             return {
                 "connected": False,
                 "provider": "buffer",
-                "user": None,
+                "account": None,
+                "organizations": [],
                 "error": exc.code,
                 "message": exc.message,
             }
@@ -102,7 +111,7 @@ class BufferService:
     async def list_channels(self) -> dict[str, Any]:
         """Lista canales disponibles y los convierte a BufferChannel."""
         try:
-            raw = await self.client.list_profiles()
+            raw = await self.client.get_channels()
         except BufferClientError as exc:
             return {
                 "channels": [],
@@ -110,22 +119,22 @@ class BufferService:
                 "message": exc.message,
             }
 
-        profiles = raw if isinstance(raw, list) else raw.get("profiles", [])
-        channels: list[BufferChannel] = []
-        for p in profiles:
-            channels.append(
+        channels = raw.get("channels", []) if isinstance(raw, dict) else []
+        result_channels: list[BufferChannel] = []
+        for c in channels:
+            result_channels.append(
                 BufferChannel(
-                    channel_id=str(p.get("id", "")),
-                    profile_id=str(p.get("id", "")),
-                    platform=str(p.get("service", "unknown")),
-                    handle=str(p.get("handle", "") or ""),
-                    name=str(p.get("name", "") or ""),
-                    is_active=bool(p.get("active", True)),
-                    can_publish=bool(p.get("can_publish", True)),
-                    capabilities=list(p.get("capabilities", []) or []),
+                    channel_id=str(c.get("id", "")),
+                    profile_id=str(c.get("id", "")),
+                    platform=str(c.get("service", "unknown")),
+                    handle=str(c.get("displayName", "") or ""),
+                    name=str(c.get("name", "") or ""),
+                    is_active=not bool(c.get("isQueuePaused", False)),
+                    can_publish=not bool(c.get("isQueuePaused", False)),
+                    capabilities=[],
                 )
             )
-        return {"channels": [c.__dict__ for c in channels], "error": None}
+        return {"channels": [c.__dict__ for c in result_channels], "error": None}
 
     # ------------------------------------------------------------------
     # Publicaciones
@@ -143,22 +152,24 @@ class BufferService:
         method: BufferPublishMethod = "automatic",
         scheduled_at: str | None = None,
     ) -> BufferPublication:
-        """Crea una publicaci\u00f3n completa: valida, sube medio, crea update.
+        """Crea una publicaci\u00f3n completa: sube medio, crea post en Buffer.
+
+        Flujo:
+        1. Verificar idempotencia (no duplicar si ya existe para este job).
+        2. Validar que el archivo exista y tenga tama\u00f1o v\u00e1lido.
+        3. Subir el video a Buffer como asset (protocolo tus).
+        4. Crear el post en Buffer con el asset ID.
+        5. Persistir localmente.
 
         Raises:
-            BufferServiceError: Si la duraci\u00f3n no es v\u00e1lida, el video no
-                cumple requisitos o Buffer rechaza la operaci\u00f3n.
+            BufferServiceError: Si el video no cumple requisitos o Buffer rechaza.
         """
-        # 1. Verificar idempotencia: no duplicar si ya existe para este job
+        # 1. Idempotencia: no duplicar si ya existe para este job
         existing = store.find_buffer_publication_by_job(local_job_id)
         if existing:
             return BufferPublication(**existing)
 
-        # 2. Validar duraci\u00f3n (se asume que el generador ya la valid\u00f3,
-        #    pero se revalida como defensa en profundidad)
-        # Nota: la duraci\u00f3n se valida en el generador antes de crear el job.
-        # Aquí solo verificamos que el archivo exista y tenga tama\u00f1o v\u00e1lido.
-
+        # 2. Validar archivo local
         if not os.path.isfile(local_video_path):
             raise BufferServiceError(
                 "VIDEO_MISSING",
@@ -174,36 +185,45 @@ class BufferService:
                 retryable=False,
             )
 
-        # 3. Subir recurso multimedia a Buffer
+        # 3. Subir recurso multimedia a Buffer (protocolo tus)
         try:
-            media_result = await self.client.create_media_asset(
+            asset = await self.client.upload_file(
                 file_path=local_video_path,
                 mime_type=video_mime_type,
-                size_bytes=file_size,
             )
         except BufferClientError as exc:
             raise BufferServiceError(
                 "MEDIA_UPLOAD_FAILED",
                 f"No se pudo subir el medio a Buffer: {exc.message}",
-                retryable=exc.code in {"BUFFER_NETWORK_ERROR", "RATE_LIMITED"},
+                retryable=exc.code in {"BUFFER_UPLOAD_NETWORK_ERROR", "RATE_LIMITED"},
             ) from exc
 
-        media_id = str(media_result.get("media_id", ""))
+        media_id = str(asset.get("id", ""))
         if not media_id:
             raise BufferServiceError(
                 "MEDIA_ID_MISSING",
-                "Buffer no devolvi\u00f3 un ID de medio v\u00e1lido.",
+                "Buffer no devolvi\u00f3 un ID de asset v\u00e1lido.",
                 retryable=False,
             )
 
-        # 4. Crear la publicaci\u00f3n en Buffer
+        # 4. Determinar modo de programaci\u00f3n
+        mode: str
+        due_at: str | None = None
+        if scheduled_at:
+            mode = "customScheduled"
+            due_at = scheduled_at
+        else:
+            mode = "addToQueue"
+
+        # 5. Crear la publicaci\u00f3n en Buffer
         try:
-            update_result = await self.client.create_update(
-                profile_ids=[channel_id],
+            publication = await self.client.create_post(
+                channel_id=channel_id,
                 text=text,
-                media_id=media_id,
-                scheduled_at=scheduled_at,
-                method=method,
+                asset_id=media_id,
+                scheduling_type=method,
+                mode=mode,
+                due_at=due_at,
             )
         except BufferClientError as exc:
             raise BufferServiceError(
@@ -212,28 +232,28 @@ class BufferService:
                 retryable=exc.code in {"BUFFER_NETWORK_ERROR", "RATE_LIMITED"},
             ) from exc
 
-        publication_id = str(update_result.get("id", update_result.get("update_id", "")))
+        publication_id = str(publication.get("publication_id", ""))
         if not publication_id:
             publication_id = str(uuid.uuid4())
 
-        # 5. Persistir localmente
+        # 6. Persistir localmente
         now = int(time.time())
-        publication = BufferPublication(
+        buffer_pub = BufferPublication(
             publication_id=publication_id,
             channel_id=channel_id,
             media_id=media_id,
             text=text,
             method=method,
             scheduled_at=scheduled_at,
-            status="scheduled" if scheduled_at else "media_uploaded",
+            status=publication.get("status", "scheduled" if scheduled_at else "media_uploaded"),
             buffer_update_id=publication_id,
             local_job_id=local_job_id,
             created_at=str(now),
             updated_at=str(now),
         )
 
-        store.create_buffer_publication(publication.__dict__)
-        return publication
+        store.create_buffer_publication(buffer_pub.__dict__)
+        return buffer_pub
 
     async def get_publication_status(
         self, publication_id: str
@@ -244,9 +264,8 @@ class BufferService:
             return None
 
         try:
-            remote = await self.client.get_update_status(local["buffer_update_id"])
+            remote = await self.client.get_post_status(local["buffer_update_id"])
         except BufferClientError:
-            # Si falla la consulta remota, devolvemos el estado local
             return BufferPublication(**local)
 
         remote_status = str(remote.get("status", local["status"]))
@@ -256,6 +275,7 @@ class BufferService:
             "published": "published",
             "failed": "failed",
             "cancelled": "cancelled",
+            "sent": "published",
         }
         new_status = status_map.get(remote_status, local["status"])
 

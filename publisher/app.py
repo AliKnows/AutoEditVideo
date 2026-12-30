@@ -701,13 +701,19 @@ def get_tiktok_job(draft_job_id: str) -> dict[str, Any]:
 def _get_buffer_client() -> BufferClient:
     """Construye un cliente de Buffer desde las variables de entorno."""
     api_key = os.getenv("BUFFER_API_KEY", "").strip()
-    base_url = os.getenv("BUFFER_BASE_URL", "https://api.bufferapp.com/1").strip()
+    base_url = os.getenv("BUFFER_BASE_URL", "https://api.buffer.com").strip()
+    org_id = os.getenv("BUFFER_ORGANIZATION_ID", "").strip()
     if not api_key:
         raise HTTPException(
             status_code=503,
             detail="BUFFER_API_KEY no est\u00e1 configurada en el Publisher.",
         )
-    return BufferClient(api_key=api_key, base_url=base_url)
+    if not org_id:
+        raise HTTPException(
+            status_code=503,
+            detail="BUFFER_ORGANIZATION_ID no est\u00e1 configurada en el Publisher.",
+        )
+    return BufferClient(api_key=api_key, organization_id=org_id, base_url=base_url)
 
 
 @app.get("/buffer/verify", tags=["buffer"], dependencies=[Depends(require_api_key)])

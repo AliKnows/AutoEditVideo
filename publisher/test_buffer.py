@@ -1,6 +1,7 @@
-"""Pruebas para la integración de Buffer (cliente y servicio).
+"""Pruebas para la integraci\u00f3n de Buffer (cliente y servicio).
 
 Utiliza mocks para simular respuestas de Buffer API sin requerir credenciales reales.
+Buffer usa GraphQL (endpoint https://api.buffer.com) y protocolo tus para subida de medios.
 """
 
 import asyncio
@@ -16,11 +17,11 @@ from publisher.buffer_service import (
     MIN_VIDEO_SECONDS,
     MAX_VIDEO_SECONDS,
 )
-from publisher.buffer_models import BufferPublication, BufferPublishStatus
+from publisher.buffer_models import BufferPublication
 
 
 # ---------------------------------------------------------------------------
-# Pruebas de validación de duración
+# Pruebas de validaci\u00f3n de duraci\u00f3n
 # ---------------------------------------------------------------------------
 
 def test_validate_duration_30_seconds_is_valid():
@@ -54,10 +55,12 @@ def test_validate_duration_zero_rejected():
 
 
 # ---------------------------------------------------------------------------
-# Pruebas del cliente de Buffer con mocks
+# Pruebas del cliente de Buffer con mocks (GraphQL)
 # ---------------------------------------------------------------------------
 
-class FakeResponse:
+class FakeGraphQLResponse:
+    """Respuesta simulada de httpx para GraphQL."""
+
     def __init__(self, status_code, json_data):
         self.status_code = status_code
         self._json = json_data
@@ -67,81 +70,105 @@ class FakeResponse:
         return self._json
 
 
-class FakeClient:
-    """Mock de httpx.AsyncClient para pruebas del cliente de Buffer."""
+class FakeGraphQLClient:
+    """Mock de httpx.AsyncClient para pruebas del cliente de Buffer (GraphQL)."""
 
     def __init__(self, responses):
-        self.responses = responses  # dict path -> (status, json) or callable
+        self.responses = responses
         self.calls = []
 
-    async def request(self, method, url, headers=None, json=None, params=None):
-        self.calls.append((method, url, json, params))
-        path = url.split("/1")[-1] if "/1" in url else url
-        handler = self.responses.get(path)
-        if handler is None:
-            raise AssertionError(f"Ruta no esperada: {path}")
-        if callable(handler):
-            return handler(method, json, params)
-        status, data = handler
-        return FakeResponse(status, data)
+    async def post(self, url, headers=None, json=None):
+        self.calls.append((url, json))
+        # Todas las llamadas van al mismo endpoint GraphQL
+        query = json.get("query", "") if json else ""
+        if "GetAccount" in query or "account" in query.lower():
+            status, data = self.responses.get("account", (200, {"data": {"account": {}}}))
+        elif "GetChannels" in query or "channels" in query.lower():
+            status, data = self.responses.get("channels", (200, {"data": {"channels": []}}))
+        elif "CreatePost" in query or "createPost" in query.lower():
+            status, data = self.responses.get("create_post", (200, {"data": {"createPost": {}}}))
+        elif "GetPost" in query or "get_post" in query.lower():
+            status, data = self.responses.get("get_post", (200, {"data": {"post": {}}}))
+        elif "GetAssets" in query or "assets" in query.lower():
+            status, data = self.responses.get("assets", (200, {"data": {"assets": {"edges": []}}}))
+        else:
+            raise AssertionError(f"Consulta GraphQL no esperada: {query[:100]}")
+        return FakeGraphQLResponse(status, data)
 
     async def aclose(self):
         pass
 
 
 @pytest.mark.asyncio
-async def test_buffer_client_verify_credentials_ok():
+async def test_buffer_client_get_account_ok():
     responses = {
-        "/user.json": (200, {"id": "user-1", "name": "Usuario Prueba"}),
-    }
-    fake = FakeClient(responses)
-    client = BufferClient(api_key="test-key-123456789012345678901234", client=fake)
-    result = await client.verify_credentials()
-    assert result["id"] == "user-1"
-    assert result["name"] == "Usuario Prueba"
-    await client.close()
-
-
-@pytest.mark.asyncio
-async def test_buffer_client_verify_credentials_invalid_key():
-    responses = {
-        "/user.json": (
-            401,
-            {"error": {"code": "INVALID_API_KEY", "message": "API key invalida"}},
-        ),
-    }
-    fake = FakeClient(responses)
-    client = BufferClient(api_key="bad-key", client=fake)
-    with pytest.raises(BufferClientError) as exc:
-        await client.verify_credentials()
-    assert exc.value.code == "INVALID_API_KEY"
-    await client.close()
-
-
-@pytest.mark.asyncio
-async def test_buffer_client_list_profiles():
-    responses = {
-        "/profiles.json": (
+        "account": (
             200,
-            [
-                {
-                    "id": "profile-tiktok-1",
-                    "service": "tiktok",
-                    "handle": "@usuario",
-                    "name": "Mi TikTok",
-                    "active": True,
-                    "can_publish": True,
-                    "capabilities": ["publish", "schedule"],
-                },
-            ],
+            {"data": {"account": {"id": "acc-1", "email": "u@test.com", "name": "Usuario Prueba",
+                                "organizations": [{"id": "org-1", "name": "Mi Org", "ownerEmail": "u@test.com"}]}}},
         ),
     }
-    fake = FakeClient(responses)
-    client = BufferClient(api_key="test-key-123456789012345678901234", client=fake)
-    result = await client.list_profiles()
-    assert len(result) == 1
-    assert result[0]["service"] == "tiktok"
-    assert result[0]["handle"] == "@usuario"
+    fake = FakeGraphQLClient(responses)
+    client = BufferClient(api_key="test-key-123456789012345678901234", organization_id="org-1", client=fake)
+    result = await client.get_account()
+    account = result["account"]
+    assert account["id"] == "acc-1"
+    assert account["name"] == "Usuario Prueba"
+    assert len(account["organizations"]) == 1
+    assert account["organizations"][0]["id"] == "org-1"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_buffer_client_get_account_invalid_key():
+    responses = {
+        "account": (
+            200,
+            {"errors": [{"message": "Not authorized", "extensions": {"code": "UNAUTHORIZED"}}]},
+        ),
+    }
+    fake = FakeGraphQLClient(responses)
+    client = BufferClient(api_key="bad-key", organization_id="org-1", client=fake)
+    with pytest.raises(BufferClientError) as exc:
+        await client.get_account()
+    assert exc.value.code == "UNAUTHORIZED"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_buffer_client_get_channels():
+    responses = {
+        "channels": (
+            200,
+            {"data": {"channels": [
+                {
+                    "id": "ch-tiktok-1",
+                    "name": "Mi TikTok",
+                    "displayName": "@usuario",
+                    "service": "tiktok",
+                    "avatar": "",
+                    "isQueuePaused": False,
+                }
+            ]}},
+        ),
+    }
+    fake = FakeGraphQLClient(responses)
+    client = BufferClient(api_key="test-key-123456789012345678901234", organization_id="org-1", client=fake)
+    result = await client.get_channels()
+    channels = result["channels"]
+    assert len(channels) == 1
+    assert channels[0]["service"] == "tiktok"
+    assert channels[0]["name"] == "Mi TikTok"
+    assert channels[0]["isQueuePaused"] is False
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_buffer_client_get_channels_missing_org_id():
+    client = BufferClient(api_key="test-key", organization_id=None)
+    with pytest.raises(BufferClientError) as exc:
+        await client.get_channels()
+    assert exc.value.code == "BUFFER_ORG_ID_MISSING"
     await client.close()
 
 
@@ -150,26 +177,31 @@ async def test_buffer_client_list_profiles():
 # ---------------------------------------------------------------------------
 
 class FakeBufferClient:
-    """Mock de BufferClient para pruebas del servicio."""
+    """Mock de BufferClient para pruebas del servicio (GraphQL)."""
 
     def __init__(self, should_fail=False, fail_code="BUFFER_ERROR"):
         self.should_fail = should_fail
         self.fail_code = fail_code
         self.calls = []
-        self._update_counter = 0
+        self._post_counter = 0
 
-    async def verify_credentials(self):
+    async def get_account(self):
         if self.should_fail:
             raise BufferClientError(self.fail_code, "Fallo de prueba")
-        return {"connected": True}
+        return {
+            "id": "acc-1",
+            "name": "Usuario Prueba",
+            "email": "u@test.com",
+            "organizations": [{"id": "org-1", "name": "Mi Org"}],
+        }
 
-    async def list_profiles(self, organization_id=None):
+    async def get_channels(self, organization_id=None):
         if self.should_fail:
             raise BufferClientError(self.fail_code, "Fallo de prueba")
         return {
             "channels": [
                 {
-                    "channel_id": "ch-1",
+                    "id": "ch-1",
                     "platform": "tiktok",
                     "handle": "@usuario",
                     "name": "Mi TikTok",
@@ -178,23 +210,44 @@ class FakeBufferClient:
             ]
         }
 
-    async def create_media_asset(self, *, file_path, mime_type, size_bytes):
-        self.calls.append(("create_media_asset", file_path, mime_type, size_bytes))
+    async def upload_file(self, *, file_path, mime_type):
+        self.calls.append(("upload_file", file_path, mime_type))
         if self.should_fail:
             raise BufferClientError(self.fail_code, "Fallo de subida de medio")
-        return {"media_id": "media-abc-123"}
+        return {
+            "id": "media-abc-123",
+            "type": "video",
+            "mime_type": mime_type,
+            "size": 12345,
+            "status": "ready",
+            "source": "https://buffer-media.example.com/media-abc-123",
+        }
 
-    async def create_update(self, *, profile_ids, text, media_id, scheduled_at, method):
-        self._update_counter += 1
-        self.calls.append(("create_update", profile_ids, text, media_id, scheduled_at, method))
+    async def create_post(self, *, channel_id, text, asset_id, scheduling_type, mode, due_at=None):
+        self._post_counter += 1
+        self.calls.append(("create_post", channel_id, text, asset_id, scheduling_type, mode, due_at))
         if self.should_fail:
-            raise BufferClientError(self.fail_code, "Fallo de creacion de publicacion")
-        return {"id": f"update-{self._update_counter}"}
+            raise BufferClientError(self.fail_code, "Fallo de creaci\u00f3n de publicaci\u00f3n")
+        return {
+            "publication_id": f"post-{self._post_counter}",
+            "text": text,
+            "scheduling_type": scheduling_type,
+            "due_at": due_at,
+            "status": "scheduled" if due_at else "queued",
+            "channel_id": channel_id,
+        }
 
-    async def get_update_status(self, update_id):
+    async def get_post_status(self, post_id):
         if self.should_fail:
             raise BufferClientError(self.fail_code, "Fallo de consulta de estado")
-        return {"status": "published"}
+        return {
+            "publication_id": post_id,
+            "text": "Texto de prueba",
+            "status": "published",
+            "due_at": None,
+            "sent_at": None,
+            "channel_id": "ch-1",
+        }
 
     async def close(self):
         pass
@@ -202,10 +255,9 @@ class FakeBufferClient:
 
 @pytest.mark.asyncio
 async def test_buffer_service_create_publication_success(tmp_path, monkeypatch):
-    """Crea una publicación completa con éxito."""
+    """Crea una publicaci\u00f3n completa con \u00e9xito."""
     import publisher.store as store_mod
 
-    # Usar BD temporal
     tmp_db = tmp_path / "buffer_test.sqlite3"
     monkeypatch.setattr(store_mod, "DATABASE_PATH", tmp_db)
     store_mod.initialize_storage()
@@ -213,7 +265,6 @@ async def test_buffer_service_create_publication_success(tmp_path, monkeypatch):
     fake_client = FakeBufferClient()
     service = BufferService(fake_client)
 
-    # Crear un archivo de video falso
     video_file = tmp_path / "test.mp4"
     video_file.write_bytes(b"\x00\x00\x00\x18ftypisom")
 
@@ -230,11 +281,11 @@ async def test_buffer_service_create_publication_success(tmp_path, monkeypatch):
     assert isinstance(pub, BufferPublication)
     assert pub.channel_id == "ch-1"
     assert pub.media_id == "media-abc-123"
-    assert pub.status in {"scheduled", "media_uploaded"}
+    assert pub.status in {"scheduled", "media_uploaded", "queued"}
     assert pub.buffer_update_id is not None
-    assert pub.buffer_update_id.startswith("update-")
+    assert pub.buffer_update_id.startswith("post-")
     assert pub.local_job_id == "job-123"
-    assert len(fake_client.calls) == 2  # create_media_asset + create_update
+    assert len(fake_client.calls) == 2  # upload_file + create_post
 
 
 @pytest.mark.asyncio
@@ -300,7 +351,7 @@ async def test_buffer_service_upload_failure_retryable(tmp_path, monkeypatch):
     monkeypatch.setattr(store_mod, "DATABASE_PATH", tmp_db)
     store_mod.initialize_storage()
 
-    fake_client = FakeBufferClient(should_fail=True, fail_code="BUFFER_NETWORK_ERROR")
+    fake_client = FakeBufferClient(should_fail=True, fail_code="BUFFER_UPLOAD_NETWORK_ERROR")
     service = BufferService(fake_client)
 
     video_file = tmp_path / "test3.mp4"
@@ -321,7 +372,7 @@ async def test_buffer_service_upload_failure_retryable(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_buffer_service_get_publication_status(tmp_path, monkeypatch):
-    """Consulta y sincroniza el estado de una publicación."""
+    """Consulta y sincroniza el estado de una publicaci\u00f3n."""
     import publisher.store as store_mod
 
     tmp_db = tmp_path / "buffer_status.sqlite3"
