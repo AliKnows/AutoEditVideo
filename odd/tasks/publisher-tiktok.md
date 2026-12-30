@@ -65,3 +65,18 @@ con el render. El publisher consume el editor por HTTP”.
   de `SEND_TO_USER_INBOX`; suite Publisher local.
 - Pendiente externo: prueba real requiere Client Key/Secret de entorno elegido,
   redirect registrado, Content Posting API y `video.upload` aprobado/consentido.
+
+## T19 — Integración de UI y despliegue del Publisher
+
+- Especificación: S16 (CA16.4–CA16.9), más UI de selección de videos listos,
+  selección de cuenta, confirmación de envío y seguimiento de borradores.
+- Alcance: proxy del editor al Publisher con clave solo server-side; sesión
+  administrativa monousuario en cookie `HttpOnly`; listado de videos completados;
+  conexión OAuth en ventana aparte; envío y seguimiento del borrador desde la UI.
+- Despliegue: red Docker externa compartida entre Compose del editor y Publisher,
+  puertos locales para reverse proxy, healthchecks y guía VPS reproducible.
+- Verificación: pruebas del proxy, sesión, selección de video y flujo UI con mocks;
+  Docker/VPS/TikTok real quedan separados como verificaciones de entorno.
+- Estado: UI/proxy implementados; 9 pruebas nuevas de UI/proxy y 9 pruebas de
+  rutas de editor pasan. Publisher sigue con 26 pruebas pasando. Docker daemon,
+  credenciales raíz configuradas y acceso VPS/TikTok real pendientes.

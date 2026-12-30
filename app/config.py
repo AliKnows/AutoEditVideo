@@ -27,6 +27,11 @@ class Settings:
     database_url: str
     api_key: str
     cors_origins: tuple[str, ...]
+    environment: str
+    publisher_base_url: str
+    publisher_api_key: str
+    publisher_ui_password: str
+    publisher_ui_session_secret: str
 
 
 def get_settings() -> Settings:
@@ -48,4 +53,9 @@ def get_settings() -> Settings:
             for origin in os.environ.get("CORS_ORIGINS", "").split(",")
             if origin.strip()
         ),
+        environment=os.environ.get("ENVIRONMENT", "development").strip().lower(),
+        publisher_base_url=os.environ.get("PUBLISHER_BASE_URL", "").strip(),
+        publisher_api_key=os.environ.get("PUBLISHER_API_KEY", "").strip(),
+        publisher_ui_password=os.environ.get("PUBLISHER_UI_PASSWORD", ""),
+        publisher_ui_session_secret=os.environ.get("PUBLISHER_UI_SESSION_SECRET", ""),
     )

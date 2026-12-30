@@ -294,6 +294,7 @@ async def _process_draft_upload(upload_id: str) -> None:
 
     store.update_draft_job(upload_id, status="VALIDATING", attempts=int(job["attempts"]) + 1, error=None)
     temporary_path: Path | None = None
+    retry_safe = True
     try:
         account = store.get_account(job["open_id"])
         if not account:
@@ -312,7 +313,13 @@ async def _process_draft_upload(upload_id: str) -> None:
                 temporary_path,
             )
         video = content_posting.validate_video(temporary_path)
-        store.update_draft_job(upload_id, status="INITIALIZING", file_size=video["size"])
+        retry_safe = False
+        store.update_draft_job(
+            upload_id,
+            status="INITIALIZING",
+            file_size=video["size"],
+            retry_safe=False,
+        )
         async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=15), follow_redirects=False) as tiktok_client:
             publish_id, upload_url = await content_posting.initialize_draft(
                 tiktok_client, access_token, video["size"]
@@ -329,14 +336,19 @@ async def _process_draft_upload(upload_id: str) -> None:
         _schedule_status_poll(store.get_draft_job(upload_id))
     except content_posting.ContentPostingError as exc:
         status = "REQUIRES_REAUTHORIZATION" if exc.code in {"access_token_invalid", "scope_not_authorized"} else "FAILED"
-        store.update_draft_job(upload_id, status=status, error=f"{exc.code}: {exc}"[:500])
+        store.update_draft_job(
+            upload_id,
+            status=status,
+            error=f"{exc.code}: {exc}"[:500],
+            retry_safe=retry_safe,
+        )
     except (RuntimeError, OSError, sqlite3.Error, ValueError) as exc:
         status = (
             "REQUIRES_REAUTHORIZATION"
             if any(term in str(exc) for term in ("autorizar", "expiró", "conectada", "Conecta"))
             else "FAILED"
         )
-        store.update_draft_job(upload_id, status=status, error=str(exc)[:500])
+        store.update_draft_job(upload_id, status=status, error=str(exc)[:500], retry_safe=retry_safe)
     finally:
         if temporary_path:
             temporary_path.unlink(missing_ok=True)
@@ -609,7 +621,10 @@ async def upload_draft(request: DraftUploadRequest) -> dict[str, Any]:
     if created:
         if DRAFT_QUEUE is None:
             store.update_draft_job(
-                draft_job["id"], status="FAILED", error="El worker de publicación no está disponible."
+                draft_job["id"],
+                status="FAILED",
+                error="El worker de publicación no está disponible.",
+                retry_safe=True,
             )
             raise HTTPException(status_code=503, detail="El worker de publicación no está disponible.")
         DRAFT_QUEUE.put_nowait(draft_job["id"])
@@ -622,6 +637,45 @@ def list_tiktok_jobs(
     limit: int = Query(default=50, ge=1, le=100),
 ) -> dict[str, Any]:
     return {"jobs": [_public_draft_job(job) for job in store.list_draft_jobs(open_id, limit)]}
+
+
+@app.post(
+    "/tiktok/jobs/{draft_job_id}/retry",
+    status_code=202,
+    tags=["tiktok"],
+    dependencies=[Depends(require_api_key)],
+)
+def retry_tiktok_job(draft_job_id: str) -> dict[str, Any]:
+    try:
+        parsed = uuid.UUID(draft_job_id, version=4)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Carga no encontrada.") from exc
+    if str(parsed) != draft_job_id:
+        raise HTTPException(status_code=404, detail="Carga no encontrada.")
+    if store.get_draft_job(draft_job_id) is None:
+        raise HTTPException(status_code=404, detail="Carga no encontrada.")
+    try:
+        retried = store.retry_draft_job(draft_job_id)
+    except store.DraftLimitReached as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Hay cinco borradores pendientes de esta cuenta en las últimas 24 horas.",
+        ) from exc
+    if retried is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Este envío no se puede reintentar de forma segura. Revisa su estado en TikTok.",
+        )
+    if DRAFT_QUEUE is None:
+        store.update_draft_job(
+            draft_job_id,
+            status="FAILED",
+            error="El worker de publicación no está disponible.",
+            retry_safe=True,
+        )
+        raise HTTPException(status_code=503, detail="El worker de publicación no está disponible.")
+    DRAFT_QUEUE.put_nowait(draft_job_id)
+    return _public_draft_job(retried)
 
 
 @app.get("/tiktok/jobs/{draft_job_id}", tags=["tiktok"], dependencies=[Depends(require_api_key)])
@@ -659,6 +713,7 @@ def _public_draft_job(job: dict[str, Any], include_history: bool = False) -> dic
         "tiktok_status": job.get("tiktok_status"),
         "file_size_bytes": job.get("file_size"),
         "attempts": job["attempts"],
+        "retryable": bool(job.get("retry_safe")) and not job.get("publish_id"),
         "created_at": job["created_at"],
         "updated_at": job["updated_at"],
         "message": job.get("error") or messages.get(job["status"], "TikTok no devolvió un estado reconocido."),

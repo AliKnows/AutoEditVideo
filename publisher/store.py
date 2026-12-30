@@ -61,12 +61,17 @@ def initialize_storage() -> None:
             "id TEXT PRIMARY KEY, open_id TEXT NOT NULL, editor_job_id TEXT NOT NULL, description TEXT, "
             "status TEXT NOT NULL, publish_id TEXT, file_size INTEGER, "
             "tiktok_status TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, "
+            "retry_safe INTEGER NOT NULL DEFAULT 0, "
             "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
             "UNIQUE(open_id, editor_job_id))"
         )
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(draft_uploads)")}
         if "description" not in columns:
             connection.execute("ALTER TABLE draft_uploads ADD COLUMN description TEXT")
+        if "retry_safe" not in columns:
+            connection.execute(
+                "ALTER TABLE draft_uploads ADD COLUMN retry_safe INTEGER NOT NULL DEFAULT 0"
+            )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS ix_draft_uploads_open_created "
             "ON draft_uploads(open_id, created_at)"
@@ -291,9 +296,12 @@ def update_draft_job(upload_id: str, **fields: Any) -> dict[str, Any]:
         "tiktok_status",
         "error",
         "attempts",
+        "retry_safe",
     }
     if not fields or not fields.keys() <= allowed:
         raise ValueError("Invalid draft job update.")
+    if "retry_safe" in fields:
+        fields["retry_safe"] = int(bool(fields["retry_safe"]))
     fields["updated_at"] = int(time.time())
     assignments = ", ".join(f"{column} = ?" for column in fields)
     with _db() as connection:
@@ -324,3 +332,40 @@ def update_draft_job(upload_id: str, **fields: Any) -> dict[str, Any]:
     if row is None:
         raise KeyError(upload_id)
     return dict(row)
+
+
+def retry_draft_job(upload_id: str) -> dict[str, Any] | None:
+    """Queue a new attempt only when the worker proved init was never started."""
+    now = int(time.time())
+    with _db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT * FROM draft_uploads WHERE id = ?", (upload_id,)
+        ).fetchone()
+        if (
+            row is None
+            or row["status"] not in {"FAILED", "REQUIRES_REAUTHORIZATION"}
+            or not bool(row["retry_safe"])
+            or row["publish_id"]
+        ):
+            return None
+        pending = connection.execute(
+            "SELECT COUNT(*) AS count FROM draft_uploads WHERE open_id = ? AND created_at >= ? "
+            "AND status IN ('PENDING', 'VALIDATING', 'INITIALIZING', 'UPLOADING', 'PROCESSING', 'DRAFT_UPLOADED')",
+            (row["open_id"], now - 86400),
+        ).fetchone()["count"]
+        if int(pending) >= 5:
+            raise DraftLimitReached("five local drafts are still pending")
+        connection.execute(
+            "UPDATE draft_uploads SET status = 'PENDING', error = NULL, retry_safe = 0, updated_at = ? "
+            "WHERE id = ?",
+            (now, upload_id),
+        )
+        connection.execute(
+            "INSERT INTO draft_upload_events(upload_id, status, created_at) VALUES (?, 'PENDING', ?)",
+            (upload_id, now),
+        )
+        retried = connection.execute(
+            "SELECT * FROM draft_uploads WHERE id = ?", (upload_id,)
+        ).fetchone()
+    return dict(retried) if retried else None

@@ -378,3 +378,69 @@ def test_public_accounts_endpoint_never_returns_tokens(monkeypatch, tmp_path):
     assert "never-return-this" not in response.text
     assert "neither-this" not in response.text
 
+
+def test_retry_only_requeues_failed_job_proven_safe_to_retry(monkeypatch, tmp_path):
+    configure(monkeypatch, tmp_path)
+
+    class CapturingQueue:
+        def __init__(self):
+            self.items = []
+
+        def put_nowait(self, value):
+            self.items.append(value)
+
+    with TestClient(publisher.app) as client:
+        queue = CapturingQueue()
+        monkeypatch.setattr(publisher, "DRAFT_QUEUE", queue)
+        safe_job, _ = store.create_draft_job(
+            "11111111-1111-4111-8111-111111111111",
+            "open-safe",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        )
+        store.update_draft_job(
+            safe_job["id"], status="FAILED", error="VIDEO_MISSING", retry_safe=True
+        )
+        accepted = client.post(
+            f"/tiktok/jobs/{safe_job['id']}/retry",
+            headers={"X-Publisher-Api-Key": "a" * 48},
+        )
+        assert accepted.status_code == 202
+        assert accepted.json()["status"] == "PENDING"
+        assert accepted.json()["retryable"] is False
+        assert queue.items == [safe_job["id"]]
+
+        uncertain_job, _ = store.create_draft_job(
+            "22222222-2222-4222-8222-222222222222",
+            "open-uncertain",
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        )
+        store.update_draft_job(
+            uncertain_job["id"],
+            status="FAILED",
+            error="TRANSFER_UNCERTAIN",
+            retry_safe=False,
+        )
+        rejected = client.post(
+            f"/tiktok/jobs/{uncertain_job['id']}/retry",
+            headers={"X-Publisher-Api-Key": "a" * 48},
+        )
+        assert rejected.status_code == 409
+        assert queue.items == [safe_job["id"]]
+
+
+def test_existing_upload_database_migrates_retry_safe_column(monkeypatch, tmp_path):
+    configure(monkeypatch, tmp_path)
+    with store._db() as connection:
+        connection.execute(
+            "CREATE TABLE draft_uploads ("
+            "id TEXT PRIMARY KEY, open_id TEXT NOT NULL, editor_job_id TEXT NOT NULL, "
+            "description TEXT, status TEXT NOT NULL, publish_id TEXT, file_size INTEGER, "
+            "tiktok_status TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, "
+            "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
+            "UNIQUE(open_id, editor_job_id))"
+        )
+    store.initialize_storage()
+    with store._db() as connection:
+        columns = {row["name"]: row for row in connection.execute("PRAGMA table_info(draft_uploads)")}
+    assert columns["retry_safe"]["dflt_value"] == "0"
+

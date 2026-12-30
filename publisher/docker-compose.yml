@@ -17,8 +17,10 @@ services:
       - "127.0.0.1:8100:8100"
     volumes:
       - ./data:/data
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    networks:
+      publisher_shared:
+        aliases:
+          - publisher
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
@@ -26,3 +28,8 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 3
+
+networks:
+  publisher_shared:
+    name: observa1_internal
+    external: true

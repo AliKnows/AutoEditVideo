@@ -1,4 +1,15 @@
 .git
+.env
+.env.*
+!.env.example
+publisher/.env
+publisher/.env.*
+!publisher/.env.example
+data/
+publisher/data/
+__pycache__/
+*.py[cod]
+.pytest_cache/
 .gitignore
 __pycache__
 .pytest_cache

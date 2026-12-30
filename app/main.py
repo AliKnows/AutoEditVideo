@@ -9,6 +9,7 @@ from __future__ import annotations
 import shutil
 import uuid
 import logging
+import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 
-from app import database, jobs, propiedades, render, script
+from app import database, jobs, propiedades, render, script, tiktok
 from app.config import get_settings
 from app.models import (
     ConfigResponse,
@@ -126,6 +127,7 @@ if _settings.cors_origins:
     )
 
 app.include_router(propiedades.router)
+app.include_router(tiktok.router)
 
 logger = logging.getLogger("observa1")
 
@@ -160,7 +162,10 @@ def require_api_key(request: Request) -> None:
     settings = get_settings()
     if not settings.api_key:
         return
-    if request.headers.get("X-Observa1-Api-Key") != settings.api_key:
+    if (
+        not secrets.compare_digest(request.headers.get("X-Observa1-Api-Key", ""), settings.api_key)
+        and not tiktok.is_ui_session_valid(request)
+    ):
         raise HTTPException(
             status_code=401,
             detail="Falta una clave API válida.",

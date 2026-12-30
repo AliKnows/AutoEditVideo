@@ -4,14 +4,32 @@ services:
       context: .
       target: test
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       JOBS_DIR: /app/data/jobs
       MAX_FILES: "20"
       MAX_FILE_MB: "100"
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      OBSERVA1_API_KEY: ${OBSERVA1_API_KEY:-}
+      PUBLISHER_BASE_URL: ${PUBLISHER_BASE_URL:-http://publisher:8100}
+      PUBLISHER_API_KEY: ${PUBLISHER_API_KEY:-}
+      PUBLISHER_UI_PASSWORD: ${PUBLISHER_UI_PASSWORD:-}
+      PUBLISHER_UI_SESSION_SECRET: ${PUBLISHER_UI_SESSION_SECRET:-}
     security_opt:
       - label=disable
     volumes:
       - ./data:/app/data
       - ./music:/app/music
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    networks:
+      - publisher_shared
+
+networks:
+  publisher_shared:
+    name: observa1_internal
