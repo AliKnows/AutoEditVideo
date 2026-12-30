@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 
-from app import database, jobs, propiedades, render, script, tiktok
+from app import database, jobs, propiedades, render, script, buffer, tiktok
 from app.config import get_settings
 from app.models import (
     ConfigResponse,
@@ -128,6 +128,7 @@ if _settings.cors_origins:
 
 app.include_router(propiedades.router)
 app.include_router(tiktok.router)
+app.include_router(buffer.router)
 
 logger = logging.getLogger("observa1")
 

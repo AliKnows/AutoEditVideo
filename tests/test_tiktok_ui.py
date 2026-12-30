@@ -24,13 +24,13 @@ def _login(client: TestClient) -> None:
     assert response.status_code == 200
 
 
-def test_ui_has_tiktok_connection_and_draft_controls(tiktok_client):
+def test_ui_has_buffer_connection_and_publish_controls(tiktok_client):
     page = tiktok_client.get("/").text
-    assert 'id="tiktokConnectButton"' in page
-    assert 'id="tiktokUploadButton"' in page
-    assert 'id="tiktokVideoSelect"' in page
-    assert "como borrador" in page
-    assert "Reintentar carga" in page
+    assert 'id="bufferVerifyButton"' in page
+    assert 'id="bufferPublishButton"' in page
+    assert 'id="bufferVideoSelect"' in page
+    assert "Enviar a Buffer" in page
+    assert "Historial de publicaciones" in page
 
 
 def test_session_login_is_http_only_and_bad_password_is_rejected(tiktok_client):

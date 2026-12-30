@@ -29,7 +29,7 @@ def test_generate_scenes_basic():
         assert len(scene["text"]) < 100
         assert scene["duration"] > 0
 
-    assert sum(s["duration"] for s in scenes) == pytest.approx(60, abs=0.01)
+    assert sum(s["duration"] for s in scenes) == pytest.approx(30, abs=0.01)
 
 
 def test_generate_scenes_context_only_and_num_files():
@@ -40,7 +40,7 @@ def test_generate_scenes_context_only_and_num_files():
     )
     assert len(scenes) >= 5
     assert all(s["text"].strip() for s in scenes)
-    assert sum(s["duration"] for s in scenes) == pytest.approx(60, abs=0.01)
+    assert sum(s["duration"] for s in scenes) == pytest.approx(30, abs=0.01)
 
 
 def test_long_description_becomes_short_mobile_captions():

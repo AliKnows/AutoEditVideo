@@ -40,16 +40,18 @@ docker compose run --rm web pytest -q
 | `AI_API_KEY`     | —                   | Clave API OpenAI-compatible (OpenRouter/Groq/etc.) |
 | `AI_BASE_URL`    | OpenAI v1           | Endpoint base para `openai_compatible`             |
 | `AI_MODEL`       | `gpt-4o-mini`       | Nombre del modelo para `openai_compatible`         |
+| `BUFFER_API_KEY` | —                   | Clave de API de Buffer para publicaciones          |
+| `BUFFER_BASE_URL`| `https://api.bufferapp.com/1` | URL base de la API de Buffer              |
 
-## TikTok Publisher
+## Publisher de Buffer (TikTok)
 
-La UI permite iniciar sesión como operador, conectar una cuenta TikTok, elegir un video terminado y enviarlo como borrador. El navegador se comunica con el editor; el editor llama al Publisher dentro de la red Docker y mantiene `PUBLISHER_API_KEY` en el backend. La sesión usa una cookie `HttpOnly` firmada y no crea cuentas internas.
+La UI permite iniciar sesión como operador, conectar Buffer, seleccionar un canal de TikTok, elegir un video terminado y enviarlo para publicación programada o en cola automática. El navegador se comunica con el editor; el editor llama al Publisher dentro de la red Docker y mantiene `PUBLISHER_API_KEY` y `BUFFER_API_KEY` en el backend. La sesión usa una cookie `HttpOnly` firmada y no crea cuentas internas.
 
-Para activar la integración, copia `.env.example` a `.env` en la raíz y `publisher/.env.example` a `publisher/.env`. Usa el mismo `PUBLISHER_API_KEY` en ambos archivos; `OBSERVA1_API_KEY` debe coincidir en la raíz y `publisher/.env`. Define también `PUBLISHER_UI_PASSWORD` y `PUBLISHER_UI_SESSION_SECRET` aleatorios en el `.env` raíz. Completa Client Key, Client Secret y callback solo en `publisher/.env`. Ambos `.env` son locales y no se versionan.
+Para activar la integración, copia `.env.example` a `.env` en la raíz y `publisher/.env.example` a `publisher/.env`. Usa el mismo `PUBLISHER_API_KEY` en ambos archivos; `OBSERVA1_API_KEY` debe coincidir en la raíz y `publisher/.env`. Define también `PUBLISHER_UI_PASSWORD` y `PUBLISHER_UI_SESSION_SECRET` aleatorios en el `.env` raíz. Completa `BUFFER_API_KEY` en ambos archivos. Ambos `.env` son locales y no se versionan.
 
 El Compose raíz crea la red Docker `observa1_internal`; el Compose de Publisher se une a ella y resuelve el generador como `http://web:8000`. Arranca primero `docker compose up -d --build` y luego `docker compose -f publisher/docker-compose.yml up -d --build`. Los puertos del host quedan ligados a loopback para el reverse proxy.
 
-El envío requiere que TikTok haya habilitado Content Posting API y aprobado el scope `video.upload`. `DRAFT_UPLOADED` significa que el borrador llegó al Inbox; la persona debe revisarlo y finalizarlo desde TikTok. Consulta [publisher/README.md](publisher/README.md) para el runbook de VPS, callback HTTPS, backups y recuperación.
+El envío utiliza la API de Buffer como intermediario para publicar en TikTok. El video se sube a Buffer como recurso multimedia y se crea una publicación (cola automática o programada). Consulta [publisher/README.md](publisher/README.md) para el runbook de VPS, configuración de Buffer, backups y recuperación.
 
 ## Documentación del proyecto
 Especificaciones, tareas y log de requisitos: `odd/tasks/mvp-video-inmobiliario.md`.
@@ -60,6 +62,6 @@ Especificaciones, tareas y log de requisitos: `odd/tasks/mvp-video-inmobiliario.
 - Estado y configuración: `/health`, `/health/ready`, `/api/v1/config`
 - Documentación interactiva: `/docs`
 - Contrato OpenAPI: `/openapi.json`
-- TikTok: panel en la página principal; proxy interno bajo `/api/tiktok`
+- Buffer: panel en la página principal; proxy interno bajo `/api/buffer`
 
 Informe de auditoría y arquitectura: `AUDITORIA_ARQUITECTURA.md`.

@@ -11,7 +11,13 @@ from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 
+# Ruta de la base de datos (se puede sobrescribir en pruebas mediante monkeypatch).
 DATABASE_PATH = Path(os.getenv("PUBLISHER_DATABASE", "/data/publisher.sqlite3"))
+
+
+def _get_database_path() -> Path:
+    """Lee la ruta de la base de datos desde el entorno en cada llamada."""
+    return Path(os.getenv("PUBLISHER_DATABASE", "/data/publisher.sqlite3"))
 
 
 class DraftLimitReached(RuntimeError):
@@ -33,56 +39,12 @@ def validate_encryption_key() -> None:
 
 
 def _db() -> sqlite3.Connection:
-    DATABASE_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    connection = sqlite3.connect(DATABASE_PATH, timeout=15)
+    db_path = DATABASE_PATH
+    db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    connection = sqlite3.connect(db_path, timeout=15)
     connection.row_factory = sqlite3.Row
-    DATABASE_PATH.chmod(0o600)
+    db_path.chmod(0o600)
     return connection
-
-
-def initialize_storage() -> None:
-    """Create current tables and migrate the former singleton token record."""
-    with _db() as connection:
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS oauth_states ("
-            "state TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)"
-        )
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS tiktok_tokens ("
-            "slot INTEGER PRIMARY KEY CHECK(slot = 1), payload TEXT NOT NULL, "
-            "updated_at INTEGER NOT NULL)"
-        )
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS tiktok_accounts ("
-            "open_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at INTEGER NOT NULL)"
-        )
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS draft_uploads ("
-            "id TEXT PRIMARY KEY, open_id TEXT NOT NULL, editor_job_id TEXT NOT NULL, description TEXT, "
-            "status TEXT NOT NULL, publish_id TEXT, file_size INTEGER, "
-            "tiktok_status TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, "
-            "retry_safe INTEGER NOT NULL DEFAULT 0, "
-            "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
-            "UNIQUE(open_id, editor_job_id))"
-        )
-        columns = {row["name"] for row in connection.execute("PRAGMA table_info(draft_uploads)")}
-        if "description" not in columns:
-            connection.execute("ALTER TABLE draft_uploads ADD COLUMN description TEXT")
-        if "retry_safe" not in columns:
-            connection.execute(
-                "ALTER TABLE draft_uploads ADD COLUMN retry_safe INTEGER NOT NULL DEFAULT 0"
-            )
-        connection.execute(
-            "CREATE INDEX IF NOT EXISTS ix_draft_uploads_open_created "
-            "ON draft_uploads(open_id, created_at)"
-        )
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS draft_upload_events ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, upload_id TEXT NOT NULL, "
-            "status TEXT NOT NULL, tiktok_status TEXT, error TEXT, created_at INTEGER NOT NULL)"
-        )
-
-    _migrate_legacy_account()
 
 
 def save_oauth_state(state: str, expires_at: int) -> None:
@@ -369,3 +331,186 @@ def retry_draft_job(upload_id: str) -> dict[str, Any] | None:
             "SELECT * FROM draft_uploads WHERE id = ?", (upload_id,)
         ).fetchone()
     return dict(retried) if retried else None
+
+
+# ---------------------------------------------------------------------------
+# Publicaciones de Buffer
+# ---------------------------------------------------------------------------
+
+def _ensure_buffer_tables() -> None:
+    """Crea la tabla de publicaciones de Buffer si no existe."""
+    with _db() as connection:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS buffer_publications ("
+            "publication_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, "
+            "media_id TEXT NOT NULL, text TEXT, method TEXT NOT NULL, "
+            "scheduled_at TEXT, status TEXT NOT NULL, buffer_update_id TEXT, "
+            "error TEXT, tiktok_status TEXT, local_job_id TEXT, "
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+            "UNIQUE(local_job_id))"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS ix_buffer_publications_local_job "
+            "ON buffer_publications(local_job_id)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS ix_buffer_publications_status "
+            "ON buffer_publications(status)"
+        )
+
+
+def create_buffer_publication(publication: dict[str, Any]) -> dict[str, Any]:
+    """Crea un registro de publicaci\u00f3n de Buffer (idempotente por local_job_id)."""
+    _ensure_buffer_tables()
+    now = int(time.time())
+    with _db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        existing = connection.execute(
+            "SELECT * FROM buffer_publications WHERE local_job_id = ?",
+            (publication.get("local_job_id"),),
+        ).fetchone()
+        if existing:
+            return dict(existing)
+        connection.execute(
+            "INSERT INTO buffer_publications("
+            "publication_id, channel_id, media_id, text, method, scheduled_at, "
+            "status, buffer_update_id, error, local_job_id, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                publication["publication_id"],
+                publication["channel_id"],
+                publication["media_id"],
+                publication.get("text"),
+                publication["method"],
+                publication.get("scheduled_at"),
+                publication["status"],
+                publication.get("buffer_update_id"),
+                publication.get("error"),
+                publication["local_job_id"],
+                str(now),
+                str(now),
+            ),
+        )
+        row = connection.execute(
+            "SELECT * FROM buffer_publications WHERE publication_id = ?",
+            (publication["publication_id"],),
+        ).fetchone()
+    return dict(row) if row else dict(publication)
+
+
+def get_buffer_publication(publication_id: str) -> dict[str, Any] | None:
+    """Obtiene una publicaci\u00f3n de Buffer por su ID."""
+    _ensure_buffer_tables()
+    with _db() as connection:
+        row = connection.execute(
+            "SELECT * FROM buffer_publications WHERE publication_id = ?",
+            (publication_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def find_buffer_publication_by_job(local_job_id: str) -> dict[str, Any] | None:
+    """Busca una publicaci\u00f3n de Buffer por el ID del job local (idempotencia)."""
+    _ensure_buffer_tables()
+    with _db() as connection:
+        row = connection.execute(
+            "SELECT * FROM buffer_publications WHERE local_job_id = ?",
+            (local_job_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def update_buffer_publication(
+    publication_id: str, **fields: Any
+) -> dict[str, Any] | None:
+    """Actualiza campos de una publicaci\u00f3n de Buffer."""
+    _ensure_buffer_tables()
+    allowed = {
+        "status",
+        "buffer_update_id",
+        "error",
+        "tiktok_status",
+        "media_id",
+        "channel_id",
+        "method",
+        "scheduled_at",
+        "text",
+        "updated_at",
+    }
+    if not fields or not fields.keys() <= allowed:
+        raise ValueError("Invalid buffer publication update.")
+    fields["updated_at"] = str(int(time.time()))
+    assignments = ", ".join(f"{column} = ?" for column in fields)
+    with _db() as connection:
+        current = connection.execute(
+            "SELECT status, error FROM buffer_publications WHERE publication_id = ?",
+            (publication_id,),
+        ).fetchone()
+        if current is None:
+            return None
+        connection.execute(
+            f"UPDATE buffer_publications SET {assignments} WHERE publication_id = ?",
+            (*fields.values(), publication_id),
+        )
+        row = connection.execute(
+            "SELECT * FROM buffer_publications WHERE publication_id = ?",
+            (publication_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_buffer_publications(limit: int = 50) -> list[dict[str, Any]]:
+    """Lista publicaciones de Buffer ordenadas por creaci\u00f3n."""
+    _ensure_buffer_tables()
+    with _db() as connection:
+        rows = connection.execute(
+            "SELECT * FROM buffer_publications ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def initialize_storage() -> None:
+    """Create current tables and migrate the former singleton token record."""
+    _ensure_buffer_tables()
+    with _db() as connection:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS oauth_states ("
+            "state TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)"
+        )
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS tiktok_tokens ("
+            "slot INTEGER PRIMARY KEY CHECK(slot = 1), payload TEXT NOT NULL, "
+            "updated_at INTEGER NOT NULL)"
+        )
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS tiktok_accounts ("
+            "open_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at INTEGER NOT NULL)"
+        )
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS draft_uploads ("
+            "id TEXT PRIMARY KEY, open_id TEXT NOT NULL, editor_job_id TEXT NOT NULL, description TEXT, "
+            "status TEXT NOT NULL, publish_id TEXT, file_size INTEGER, "
+            "tiktok_status TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, "
+            "retry_safe INTEGER NOT NULL DEFAULT 0, "
+            "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
+            "UNIQUE(open_id, editor_job_id))"
+        )
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(draft_uploads)")}
+        if "description" not in columns:
+            connection.execute("ALTER TABLE draft_uploads ADD COLUMN description TEXT")
+        if "retry_safe" not in columns:
+            connection.execute(
+                "ALTER TABLE draft_uploads ADD COLUMN retry_safe INTEGER NOT NULL DEFAULT 0"
+            )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS ix_draft_uploads_open_created "
+            "ON draft_uploads(open_id, created_at)"
+        )
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS draft_upload_events ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, upload_id TEXT NOT NULL, "
+            "status TEXT NOT NULL, tiktok_status TEXT, error TEXT, created_at INTEGER NOT NULL)"
+        )
+
+    _migrate_legacy_account()

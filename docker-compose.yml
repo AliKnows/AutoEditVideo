@@ -15,6 +15,8 @@ services:
       PUBLISHER_API_KEY: ${PUBLISHER_API_KEY:-}
       PUBLISHER_UI_PASSWORD: ${PUBLISHER_UI_PASSWORD:-}
       PUBLISHER_UI_SESSION_SECRET: ${PUBLISHER_UI_SESSION_SECRET:-}
+      BUFFER_API_KEY: ${BUFFER_API_KEY:-}
+      BUFFER_BASE_URL: ${BUFFER_BASE_URL:-https://api.bufferapp.com/1}
     security_opt:
       - label=disable
     volumes:

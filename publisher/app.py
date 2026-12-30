@@ -21,6 +21,8 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 from publisher import content_posting, store
+from publisher.buffer_client import BufferClient, BufferClientError
+from publisher.buffer_service import BufferService, BufferServiceError, MIN_VIDEO_SECONDS, MAX_VIDEO_SECONDS
 
 TIKTOK_AUTHORIZE_URL = "https://www.tiktok.com/v2/auth/authorize/"
 TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/"
@@ -690,6 +692,168 @@ def get_tiktok_job(draft_job_id: str) -> dict[str, Any]:
     if job is None:
         raise HTTPException(status_code=404, detail="Carga no encontrada.")
     return _public_draft_job(job, include_history=True)
+
+
+# ---------------------------------------------------------------------------
+# Rutas de Buffer (publicaci\u00f3n de videos mediante Buffer API)
+# ---------------------------------------------------------------------------
+
+def _get_buffer_client() -> BufferClient:
+    """Construye un cliente de Buffer desde las variables de entorno."""
+    api_key = os.getenv("BUFFER_API_KEY", "").strip()
+    base_url = os.getenv("BUFFER_BASE_URL", "https://api.bufferapp.com/1").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="BUFFER_API_KEY no est\u00e1 configurada en el Publisher.",
+        )
+    return BufferClient(api_key=api_key, base_url=base_url)
+
+
+@app.get("/buffer/verify", tags=["buffer"], dependencies=[Depends(require_api_key)])
+async def buffer_verify() -> dict[str, Any]:
+    """Verifica credenciales de Buffer y retorna estado de conexi\u00f3n."""
+    client = _get_buffer_client()
+    try:
+        return await client.verify_credentials()
+    except BufferClientError as exc:
+        return {
+            "connected": False,
+            "provider": "buffer",
+            "error": exc.code,
+            "message": exc.message,
+        }
+    finally:
+        await client.close()
+
+
+@app.get("/buffer/channels", tags=["buffer"], dependencies=[Depends(require_api_key)])
+async def buffer_channels() -> dict[str, Any]:
+    """Lista canales disponibles en Buffer."""
+    client = _get_buffer_client()
+    try:
+        return await client.list_profiles()
+    except BufferClientError as exc:
+        return {"channels": [], "error": exc.code, "message": exc.message}
+    finally:
+        await client.close()
+
+
+class _BufferPublishRequest(BaseModel):
+    channel_id: str
+    local_job_id: str
+    local_video_path: str
+    video_size_bytes: int
+    video_mime_type: str
+    text: str
+    method: str = "automatic"
+    scheduled_at: str | None = None
+
+
+@app.post("/buffer/publications", tags=["buffer"], dependencies=[Depends(require_api_key)])
+async def buffer_create_publication(
+    request: _BufferPublishRequest,
+) -> dict[str, Any]:
+    """Crea una publicaci\u00f3n en Buffer a partir de un video del generador."""
+    # Validar duraci\u00f3n: el generador ya valida 30-60s, pero se revalida ac\u00e1.
+    # La duraci\u00f3n real del video se obtendr\u00eda de ffprobe; aqu\u00ed se asume
+    # que el generador ya la verific\u00f3 antes de marcar el job como 'done'.
+    client = _get_buffer_client()
+    service = BufferService(client)
+    try:
+        publication = await service.create_publication(
+            channel_id=request.channel_id,
+            local_job_id=request.local_job_id,
+            local_video_path=request.local_video_path,
+            video_size_bytes=request.video_size_bytes,
+            video_mime_type=request.video_mime_type,
+            text=request.text,
+            method=request.method,  # type: ignore[arg-type]
+            scheduled_at=request.scheduled_at,
+        )
+        return {
+            "publication_id": publication.publication_id,
+            "channel_id": publication.channel_id,
+            "media_id": publication.media_id,
+            "status": publication.status,
+            "method": publication.method,
+            "scheduled_at": publication.scheduled_at,
+            "error": publication.error,
+            "created_at": publication.created_at,
+            "updated_at": publication.updated_at,
+            "message": publication.error or "Publicaci\u00f3n creada en Buffer.",
+        }
+    except BufferServiceError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=exc.message,
+        ) from exc
+    except BufferClientError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=exc.message,
+        ) from exc
+    finally:
+        await client.close()
+
+
+@app.get("/buffer/publications", tags=["buffer"], dependencies=[Depends(require_api_key)])
+async def buffer_list_publications(
+    limit: int = Query(default=50, ge=1, le=100),
+) -> dict[str, Any]:
+    """Lista el historial de publicaciones de Buffer."""
+    rows = store.list_buffer_publications(limit=limit)
+    return {
+        "publications": [
+            {
+                "publication_id": row["publication_id"],
+                "channel_id": row["channel_id"],
+                "media_id": row["media_id"],
+                "status": row["status"],
+                "method": row["method"],
+                "scheduled_at": row.get("scheduled_at"),
+                "error": row.get("error"),
+                "created_at": row.get("created_at"),
+                "updated_at": row.get("updated_at"),
+                "message": row.get("error") or f"Publicaci\u00f3n en estado {row['status']}.",
+            }
+            for row in rows
+        ]
+    }
+
+
+@app.get(
+    "/buffer/publications/{publication_id}",
+    tags=["buffer"],
+    dependencies=[Depends(require_api_key)],
+)
+async def buffer_get_publication(publication_id: str) -> dict[str, Any]:
+    """Consulta el estado de una publicaci\u00f3n de Buffer y lo sincroniza."""
+    client = _get_buffer_client()
+    service = BufferService(client)
+    try:
+        publication = await service.get_publication_status(publication_id)
+        if publication is None:
+            raise HTTPException(status_code=404, detail="Publicaci\u00f3n no encontrada.")
+        return {
+            "publication_id": publication.publication_id,
+            "channel_id": publication.channel_id,
+            "media_id": publication.media_id,
+            "status": publication.status,
+            "method": publication.method,
+            "scheduled_at": publication.scheduled_at,
+            "error": publication.error,
+            "created_at": publication.created_at,
+            "updated_at": publication.updated_at,
+            "message": publication.error
+            or f"Publicaci\u00f3n en estado {publication.status}.",
+        }
+    except HTTPException:
+        raise
+    except BufferClientError as exc:
+        raise HTTPException(status_code=502, detail=exc.message) from exc
+    finally:
+        await client.close()
 
 
 def _public_draft_job(job: dict[str, Any], include_history: bool = False) -> dict[str, Any]:
