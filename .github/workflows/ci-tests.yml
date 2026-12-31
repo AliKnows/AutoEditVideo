@@ -33,6 +33,7 @@ jobs:
         env:
           ENVIRONMENT: test
           JOBS_DIR: /tmp/test-jobs
+          DATABASE_URL: sqlite:////tmp/test-properties.db
           MAX_FILES: "20"
           MAX_FILE_MB: "100"
           FONT_FILE: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
