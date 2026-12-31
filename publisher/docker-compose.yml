@@ -7,6 +7,7 @@ services:
       - .env
     environment:
       PUBLISHER_DATABASE: /data/publisher.sqlite3
+      EDITOR_BASE_URL: ${EDITOR_BASE_URL:-http://web:8000}
       BUFFER_API_KEY: ${BUFFER_API_KEY:-}
       BUFFER_BASE_URL: ${BUFFER_BASE_URL:-https://api.buffer.com}
       BUFFER_ORGANIZATION_ID: ${BUFFER_ORGANIZATION_ID:-}
@@ -16,8 +17,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+      - label=disable
     ports:
-      - "127.0.0.1:8100:8100"
+      - "${PUBLISHER_BIND_HOST:-127.0.0.1}:${PUBLISHER_PORT:-8100}:8100"
     volumes:
       - ./data:/data
     networks:

@@ -403,3 +403,46 @@ async def test_buffer_service_get_publication_status(tmp_path, monkeypatch):
 def test_min_max_duration_constants():
     assert MIN_VIDEO_SECONDS == 30
     assert MAX_VIDEO_SECONDS == 60
+
+
+@pytest.mark.asyncio
+async def test_buffer_service_unwraps_graphql_account_and_maps_channels():
+    """El servicio consume las respuestas GraphQL reales del cliente."""
+
+    class GraphQLShapedClient:
+        async def get_account(self):
+            return {
+                "account": {
+                    "id": "acc-1",
+                    "name": "Usuario",
+                    "email": "u@test.com",
+                    "organizations": [{"id": "org-1", "name": "Mi Org"}],
+                }
+            }
+
+        async def get_channels(self):
+            return {
+                "channels": [
+                    {
+                        "id": "ch-1",
+                        "service": "tiktok",
+                        "displayName": "@usuario",
+                        "name": "Mi TikTok",
+                        "isQueuePaused": False,
+                    }
+                ]
+            }
+
+    service = BufferService(GraphQLShapedClient())
+
+    connection = await service.verify_connection()
+    assert connection["connected"] is True
+    assert connection["account"]["id"] == "acc-1"
+    assert connection["organizations"] == [{"id": "org-1", "name": "Mi Org"}]
+
+    channels = await service.list_channels()
+    assert channels["error"] is None
+    assert channels["channels"][0]["channel_id"] == "ch-1"
+    assert channels["channels"][0]["platform"] == "tiktok"
+    assert channels["channels"][0]["handle"] == "@usuario"
+    assert channels["channels"][0]["can_publish"] is True

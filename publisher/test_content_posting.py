@@ -54,6 +54,90 @@ def test_initialize_uses_inbox_endpoint_and_file_upload(monkeypatch):
     assert seen["body"]["source_info"]["total_chunk_count"] == 1
 
 
+def test_query_creator_info_uses_official_endpoint_and_bearer_token():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["method"] = request.method
+        seen["auth"] = request.headers["authorization"]
+        seen["content_type"] = request.headers["content-type"]
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "creator_avatar_url": "https://example.test/avatar.jpg",
+                    "creator_username": "creator",
+                    "creator_nickname": "Creator",
+                    "privacy_level_options": ["SELF_ONLY", "PUBLIC_TO_EVERYONE"],
+                    "comment_disabled": False,
+                    "duet_disabled": True,
+                    "stitch_disabled": False,
+                    "max_video_post_duration_sec": 300,
+                },
+                "error": {"code": "ok", "message": ""},
+            },
+        )
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await posting.query_creator_info(client, "access-secret")
+
+    info = asyncio.run(run())
+    assert seen["url"] == posting.CREATOR_INFO_URL
+    assert seen["method"] == "POST"
+    assert seen["auth"] == "Bearer access-secret"
+    assert "application/json" in seen["content_type"]
+    assert info["privacy_level_options"] == ["SELF_ONLY", "PUBLIC_TO_EVERYONE"]
+    assert info["duet_disabled"] is True
+    assert info["max_video_post_duration_sec"] == 300
+
+
+def test_initialize_direct_sends_post_info_and_file_upload_source():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers["authorization"]
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "publish_id": "direct-1",
+                    "upload_url": "https://open-upload.tiktokapis.com/video?upload_token=temporary",
+                },
+                "error": {"code": "ok", "message": ""},
+            },
+        )
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await posting.initialize_direct(
+                client,
+                "access-secret",
+                1024 * 1024,
+                title="Casa en venta",
+                privacy_level="SELF_ONLY",
+                disable_comment=True,
+                disable_duet=False,
+                disable_stitch=True,
+            )
+
+    assert asyncio.run(run())[0] == "direct-1"
+    assert seen["url"] == posting.DIRECT_INIT_URL
+    assert seen["auth"] == "Bearer access-secret"
+    assert seen["body"]["post_info"] == {
+        "title": "Casa en venta",
+        "privacy_level": "SELF_ONLY",
+        "disable_duet": False,
+        "disable_comment": True,
+        "disable_stitch": True,
+    }
+    assert seen["body"]["source_info"]["source"] == "FILE_UPLOAD"
+    assert seen["body"]["source_info"]["total_chunk_count"] == 1
+
+
 def test_transfer_uses_ordered_ranges_and_does_not_send_bearer_token(monkeypatch, tmp_path):
     monkeypatch.setattr(posting, "MIN_CHUNK_BYTES", 5)
     monkeypatch.setattr(posting, "MAX_CHUNK_BYTES", 10)

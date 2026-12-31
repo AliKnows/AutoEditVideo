@@ -5,18 +5,29 @@ on:
     workflows: ["CI Tests"]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
 
 jobs:
   deploy:
     name: Desplegar en VPS
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      APP_DIR: /opt/AutoEditVideo
     steps:
       - name: Checkout el commit probado
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Configurar SSH y claves conocidas
         run: |
@@ -27,86 +38,36 @@ jobs:
           echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Sincronizar código al VPS (sin .git, .venv, data ni .env)
+      - name: Verificar VPS preparada
+        run: |
+          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" \
+            "test -d '$APP_DIR' && test -f '$APP_DIR/.env' && test -f '$APP_DIR/publisher/.env' && command -v docker >/dev/null && docker compose version >/dev/null && command -v rsync >/dev/null && command -v python3 >/dev/null" \
+            || {
+              echo "La VPS no está preparada. Ejecuta scripts/bootstrap-hostinger-vps.sh en la VPS y completa los .env."
+              exit 1
+            }
+
+      - name: Sincronizar código al VPS (sin secretos ni datos)
         run: |
           rsync -avz -e "ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes" \
-            --exclude='.git' \
-            --exclude='.venv' \
-            --exclude='data' \
-            --exclude='__pycache__' \
-            --exclude='.pytest_cache' \
-            --exclude='.env' \
-            --exclude='publisher/.env' \
-            --exclude='*.pyc' \
-            . ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/opt/AutoEditVideo/
+            --exclude-from=scripts/rsync-excludes.txt \
+            . "$VPS_USER@$VPS_HOST:$APP_DIR/"
 
-      - name: Crear script de despliegue remoto
+      - name: Desplegar en VPS
         run: |
-          cat > /tmp/deploy-vps.sh << 'SCRIPT'
-          set -e
-          cd /opt/AutoEditVideo
-          # Levantar generador
-          docker compose up -d --build
-          # Levantar Publisher
-          docker compose -f publisher/docker-compose.yml up -d --build
-          # Verificar salud del generador
-          for i in $(seq 1 30); do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://127.0.0.1:8000/health/ready || echo "000")
-            if [ "$STATUS" = "200" ]; then echo "Generador saludable"; break; fi
-            echo "Esperando generador... ($i/30)"
-            sleep 2
-          done
-          [ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://127.0.0.1:8000/health/ready)" = "200" ] || { echo "Generador NO saludable"; docker compose logs --tail=50 web; exit 1; }
-          # Verificar salud del Publisher
-          for i in $(seq 1 30); do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://127.0.0.1:8100/health || echo "000")
-            if [ "$STATUS" = "200" ]; then echo "Publisher saludable"; break; fi
-            echo "Esperando Publisher... ($i/30)"
-            sleep 2
-          done
-          [ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://127.0.0.1:8100/health)" = "200" ] || { echo "Publisher NO saludable"; docker compose -f publisher/docker-compose.yml logs --tail=50 publisher; exit 1; }
-          echo "Despliegue exitoso en VPS"
-          docker compose ps
-          docker compose -f publisher/docker-compose.yml ps
-          SCRIPT
-          chmod +x /tmp/deploy-vps.sh
-
-      - name: Ejecutar script de despliegue en VPS
-        run: |
-          scp -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes /tmp/deploy-vps.sh ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/tmp/deploy-vps.sh
-          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} "bash /tmp/deploy-vps.sh"
+          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" \
+            "cd '$APP_DIR' && bash scripts/deploy-remote.sh"
 
       - name: Mostrar logs si el despliegue falla
         if: failure()
         run: |
           ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes \
-            ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} \
-            "cd /opt/AutoEditVideo && echo '=== Logs generador ===' && docker compose logs --tail=50 web && echo '=== Logs Publisher ===' && docker compose -f publisher/docker-compose.yml logs --tail=50 publisher && echo '=== Estado ===' && docker compose ps && docker compose -f publisher/docker-compose.yml ps"
-
-      - name: Pasos para revertir al commit anterior
-        if: failure()
-        run: |
-          echo ""
-          echo "============================================================"
-          echo "  EL DESPLIEGUE FALLÓ. PASOS PARA REVERTIR:"
-          echo "============================================================"
-          echo ""
-          echo "1. Conéctate al VPS por SSH:"
-          echo "   ssh -i ~/.ssh/id_ed25519 ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}"
-          echo ""
-          echo "2. Ve al directorio del proyecto:"
-          echo "   cd /opt/AutoEditVideo"
-          echo ""
-          echo "3. Ve al commit anterior (antes del despliegue fallido):"
-          echo "   git log --oneline -5"
-          echo "   git checkout <commit-anterior>"
-          echo ""
-          echo "4. Vuelve a desplegar:"
-          echo "   docker compose up -d --build"
-          echo "   docker compose -f publisher/docker-compose.yml up -d --build"
-          echo ""
-          echo "5. Verifica salud:"
-          echo "   curl -fsS http://127.0.0.1:8000/health/ready"
-          echo "   curl -fsS http://127.0.0.1:8100/health"
-          echo ""
-          echo "============================================================"
+            "$VPS_USER@$VPS_HOST" \
+            "cd '$APP_DIR' 2>/dev/null || exit 0; \
+             echo '=== Generador ==='; docker compose logs --tail=80 web 2>/dev/null || true; \
+             echo '=== Publisher ==='; docker compose -f publisher/docker-compose.yml logs --tail=80 publisher 2>/dev/null || true; \
+             echo '=== Proxy ==='; docker compose -f docker-compose.proxy.yml logs --tail=50 2>/dev/null || true; \
+             echo '=== Estado ==='; docker compose ps 2>/dev/null || true; \
+             docker compose -f publisher/docker-compose.yml ps 2>/dev/null || true"

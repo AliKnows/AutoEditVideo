@@ -256,3 +256,69 @@ def test_optional_api_key_and_versioned_video_url(isolated_app, monkeypatch):
     )
     assert status.status_code == 200
     assert status.json()["video_url"] == f"/api/v1/jobs/{job_id}/video"
+
+
+def test_favicon_and_auth_session_authorize_ui(isolated_app, monkeypatch):
+    client, _ = isolated_app
+    assert client.get("/favicon.ico").status_code == 204
+    page = client.get("/").text
+    assert 'rel="icon"' in page
+    assert 'id="authCard"' in page
+    assert 'id="authPassword"' in page
+
+    monkeypatch.delenv("OBSERVA1_API_KEY", raising=False)
+    assert client.get("/api/v1/config").json()["auth_required"] is False
+
+    monkeypatch.setenv("OBSERVA1_API_KEY", "test-secret")
+    monkeypatch.setenv("PUBLISHER_UI_PASSWORD", "admin-password-1234")
+    monkeypatch.setenv("PUBLISHER_UI_SESSION_SECRET", "s" * 40)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+    assert client.get("/api/v1/config").json()["auth_required"] is True
+
+    login = client.post(
+        "/api/tiktok/session",
+        json={"password": "admin-password-1234"},
+    )
+    assert login.status_code == 200
+    assert login.json()["authenticated"] is True
+
+    resp = client.post(
+        "/api/v1/jobs",
+        data={"contexto": "Casa amplia"},
+        files=[("files", ("a.jpg", JPEG_BYTES, "image/jpeg"))],
+    )
+    assert resp.status_code == 202
+    main.job_queue.join()
+
+
+def test_buffer_status_and_videos_do_not_return_503_or_500(isolated_app, monkeypatch):
+    from fastapi import HTTPException
+    from app import buffer
+
+    client, _ = isolated_app
+    monkeypatch.setenv("PUBLISHER_BASE_URL", "")
+    monkeypatch.setenv("PUBLISHER_API_KEY", "")
+
+    unconfigured = client.get("/api/buffer/status")
+    assert unconfigured.status_code == 200
+    assert unconfigured.json()["configured"] is False
+    assert unconfigured.json()["connected"] is False
+
+    monkeypatch.setenv("PUBLISHER_BASE_URL", "http://publisher:8100")
+    monkeypatch.setenv("PUBLISHER_API_KEY", "p" * 40)
+
+    async def fail_verify(method, path, *, json=None):
+        raise HTTPException(status_code=503, detail="No se pudo comunicar con el Publisher.")
+
+    monkeypatch.setattr(buffer, "publisher_json", fail_verify)
+    unreachable = client.get("/api/buffer/status")
+    assert unreachable.status_code == 200
+    assert unreachable.json()["configured"] is True
+    assert unreachable.json()["connected"] is False
+    assert "Publisher" in (unreachable.json()["error"] or "")
+
+    videos = client.get("/api/buffer/videos")
+    assert videos.status_code == 200
+    assert "videos" in videos.json()
+    assert isinstance(videos.json()["videos"], list)

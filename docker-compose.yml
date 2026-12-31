@@ -2,21 +2,33 @@ services:
   web:
     build:
       context: .
-      target: test
+      target: ${BUILD_TARGET:-runtime}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${WEB_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8000}:8000"
     environment:
       JOBS_DIR: /app/data/jobs
-      MAX_FILES: "20"
-      MAX_FILE_MB: "100"
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/properties.db}
+      MAX_FILES: "${MAX_FILES:-20}"
+      MAX_FILE_MB: "${MAX_FILE_MB:-100}"
       ENVIRONMENT: ${ENVIRONMENT:-development}
       OBSERVA1_API_KEY: ${OBSERVA1_API_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       PUBLISHER_BASE_URL: ${PUBLISHER_BASE_URL:-http://publisher:8100}
       PUBLISHER_API_KEY: ${PUBLISHER_API_KEY:-}
       PUBLISHER_UI_PASSWORD: ${PUBLISHER_UI_PASSWORD:-}
       PUBLISHER_UI_SESSION_SECRET: ${PUBLISHER_UI_SESSION_SECRET:-}
       BUFFER_API_KEY: ${BUFFER_API_KEY:-}
-      BUFFER_BASE_URL: ${BUFFER_BASE_URL:-https://api.bufferapp.com/1}
+      BUFFER_BASE_URL: ${BUFFER_BASE_URL:-https://api.buffer.com}
+      AI_PROVIDER: ${AI_PROVIDER:-none}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      VIDEO_CRF: ${VIDEO_CRF:-20}
+      VIDEO_PRESET: ${VIDEO_PRESET:-veryfast}
+      VIDEO_ENCODER: ${VIDEO_ENCODER:-}
+      MUSIC_FILE: ${MUSIC_FILE:-music/track.mp3}
     security_opt:
       - label=disable
     volumes:

@@ -143,13 +143,14 @@ def _public_publication(job: dict[str, Any]) -> PublicationSummary:
 
 @router.get("/status", response_model=BufferConfigStatus)
 async def buffer_status() -> BufferConfigStatus:
-    """Estado de configuraci\u00f3n y conexi\u00f3n con Buffer."""
+    """Estado de configuración y conexión con Buffer."""
     settings = get_settings()
     configured = bool(settings.publisher_base_url and settings.publisher_api_key)
     if not configured:
-        raise HTTPException(
-            status_code=503,
-            detail="El servicio Publisher no est\u00e1 configurado en el servidor.",
+        return BufferConfigStatus(
+            configured=False,
+            connected=False,
+            message="El servicio Publisher no está configurado en el servidor.",
         )
     try:
         result = await publisher_json("GET", "/buffer/verify")
@@ -159,10 +160,11 @@ async def buffer_status() -> BufferConfigStatus:
             error=result.get("error"),
             message=result.get("message"),
         )
-    except HTTPException:
-        raise HTTPException(
-            status_code=503,
-            detail="No se pudo verificar la conexi\u00f3n con el Publisher.",
+    except HTTPException as exc:
+        return BufferConfigStatus(
+            configured=True,
+            connected=False,
+            error=str(exc.detail or "No se pudo verificar la conexión con el Publisher."),
         )
 
 
@@ -183,7 +185,7 @@ async def buffer_channels() -> list[ChannelSummary]:
     ]
 
 
-@router.get("/videos", response_model=list[dict[str, Any]])
+@router.get("/videos", response_model=dict[str, Any])
 async def completed_videos(limit: int = Query(default=30, ge=1, le=100)):
     """Lista videos generados y listos para publicar."""
     root = Path(jobs.JOBS_DIR).resolve()

@@ -1,0 +1,30 @@
+name: autoeditvideo-proxy
+
+services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Define DOMAIN en .env para usar el proxy HTTPS}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+      - label=disable
+    networks:
+      - publisher_shared
+
+networks:
+  publisher_shared:
+    name: observa1_internal
+    external: true
+
+volumes:
+  caddy_data:
+  caddy_config:

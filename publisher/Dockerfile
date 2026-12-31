@@ -11,7 +11,7 @@ RUN apt-get update \
 WORKDIR /srv
 COPY requirements.txt /srv/requirements.txt
 RUN pip install --no-cache-dir -r /srv/requirements.txt
-COPY __init__.py app.py store.py content_posting.py /srv/publisher/
+COPY __init__.py app.py store.py content_posting.py buffer_client.py buffer_service.py buffer_models.py /srv/publisher/
 RUN chown -R publisher:publisher /srv/publisher
 USER 10001:10001
 EXPOSE 8100

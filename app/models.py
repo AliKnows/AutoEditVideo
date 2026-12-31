@@ -18,6 +18,7 @@ class ConfigResponse(BaseModel):
     accepted_extensions: list[str]
     marketing_phrases: list[str]
     ai: dict[str, object]
+    auth_required: bool = False
 
 
 class JobCreatedResponse(BaseModel):

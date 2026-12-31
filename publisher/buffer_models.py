@@ -93,7 +93,7 @@ class BufferConfig:
     """Configuraci\u00f3n de conexi\u00f3n con Buffer."""
 
     api_key: str
-    base_url: str = "https://api.bufferapp.com/1"
+    base_url: str = "https://api.buffer.com"
     organization_id: str | None = None
 
 

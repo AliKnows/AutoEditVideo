@@ -1,0 +1,14 @@
+{$DOMAIN} {
+	handle /tiktok/callback {
+		reverse_proxy publisher:8100
+	}
+
+	handle {
+		reverse_proxy web:8000
+	}
+
+	# Los logs de acceso del proxy no registran query strings del callback OAuth.
+	log {
+		output discard
+	}
+}

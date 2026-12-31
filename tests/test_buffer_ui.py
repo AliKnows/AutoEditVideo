@@ -138,4 +138,8 @@ def test_buffer_publisher_not_configured(buffer_client, monkeypatch):
     monkeypatch.setenv("PUBLISHER_BASE_URL", "")
     monkeypatch.setenv("PUBLISHER_API_KEY", "")
     resp = buffer_client.get("/api/buffer/status")
-    assert resp.status_code == 503
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["configured"] is False
+    assert data["connected"] is False
+    assert "Publisher" in data["message"]

@@ -57,6 +57,7 @@ class BufferClient:
         api_key: str,
         organization_id: str | None = None,
         client: httpx.AsyncClient | None = None,
+        base_url: str | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
             raise BufferClientError(
@@ -65,6 +66,7 @@ class BufferClient:
             )
         self.api_key = api_key.strip()
         self.organization_id = organization_id
+        self.base_url = (base_url or GRAPHQL_ENDPOINT).rstrip("/")
         self._own_client = client is None
         self._client = client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT)
 
@@ -88,7 +90,7 @@ class BufferClient:
             payload["operationName"] = operation_name
         try:
             response = await self._client.post(
-                GRAPHQL_ENDPOINT,
+                self.base_url,
                 headers=self._headers(),
                 json=payload,
             )

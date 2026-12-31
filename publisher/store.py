@@ -47,24 +47,31 @@ def _db() -> sqlite3.Connection:
     return connection
 
 
-def save_oauth_state(state: str, expires_at: int) -> None:
+def save_oauth_state(state: str, expires_at: int, code_verifier: str | None = None) -> None:
     with _db() as connection:
         connection.execute("DELETE FROM oauth_states WHERE expires_at < ?", (int(time.time()),))
         connection.execute(
-            "INSERT INTO oauth_states(state, expires_at) VALUES (?, ?)",
-            (state, expires_at),
+            "INSERT INTO oauth_states(state, expires_at, code_verifier) VALUES (?, ?, ?)",
+            (state, expires_at, code_verifier),
         )
 
 
-def consume_oauth_state(state: str) -> bool:
+def consume_oauth_state_record(state: str) -> dict[str, Any] | None:
     now = int(time.time())
     with _db() as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
-            "SELECT expires_at FROM oauth_states WHERE state = ?", (state,)
+            "SELECT state, expires_at, code_verifier FROM oauth_states WHERE state = ?",
+            (state,),
         ).fetchone()
         connection.execute("DELETE FROM oauth_states WHERE state = ?", (state,))
-    return row is not None and int(row["expires_at"]) >= now
+    if row is None or int(row["expires_at"]) < now:
+        return None
+    return dict(row)
+
+
+def consume_oauth_state(state: str) -> bool:
+    return consume_oauth_state_record(state) is not None
 
 
 def _migrate_legacy_account() -> None:
@@ -168,7 +175,16 @@ def create_draft_job(
     open_id: str,
     editor_job_id: str,
     description: str | None = None,
+    *,
+    mode: str = "draft",
+    title: str | None = None,
+    privacy_level: str | None = None,
+    disable_comment: bool = False,
+    disable_duet: bool = False,
+    disable_stitch: bool = False,
 ) -> tuple[dict[str, Any], bool]:
+    if mode not in {"draft", "direct"}:
+        raise ValueError("Invalid publish mode.")
     now = int(time.time())
     with _db() as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -180,15 +196,30 @@ def create_draft_job(
             return dict(existing), False
         count = connection.execute(
             "SELECT COUNT(*) AS count FROM draft_uploads WHERE open_id = ? AND created_at >= ? "
-            "AND status IN ('PENDING', 'VALIDATING', 'INITIALIZING', 'UPLOADING', 'PROCESSING', 'DRAFT_UPLOADED')",
+            "AND status IN ('PENDING', 'VALIDATING', 'INITIALIZING', 'UPLOADING', 'PROCESSING', 'DRAFT_UPLOADED', 'PUBLISHED')",
             (open_id, now - 86400),
         ).fetchone()["count"]
         if int(count) >= 5:
             raise DraftLimitReached("five local drafts are still pending")
         connection.execute(
-            "INSERT INTO draft_uploads(id, open_id, editor_job_id, description, status, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, 'PENDING', ?, ?)",
-            (upload_id, open_id, editor_job_id, description, now, now),
+            "INSERT INTO draft_uploads(id, open_id, editor_job_id, description, status, "
+            "mode, title, privacy_level, disable_comment, disable_duet, disable_stitch, "
+            "created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                upload_id,
+                open_id,
+                editor_job_id,
+                description,
+                mode,
+                title,
+                privacy_level,
+                int(bool(disable_comment)),
+                int(bool(disable_duet)),
+                int(bool(disable_stitch)),
+                now,
+                now,
+            ),
         )
         created = connection.execute(
             "SELECT * FROM draft_uploads WHERE id = ?", (upload_id,)
@@ -313,7 +344,7 @@ def retry_draft_job(upload_id: str) -> dict[str, Any] | None:
             return None
         pending = connection.execute(
             "SELECT COUNT(*) AS count FROM draft_uploads WHERE open_id = ? AND created_at >= ? "
-            "AND status IN ('PENDING', 'VALIDATING', 'INITIALIZING', 'UPLOADING', 'PROCESSING', 'DRAFT_UPLOADED')",
+            "AND status IN ('PENDING', 'VALIDATING', 'INITIALIZING', 'UPLOADING', 'PROCESSING', 'DRAFT_UPLOADED', 'PUBLISHED')",
             (row["open_id"], now - 86400),
         ).fetchone()["count"]
         if int(pending) >= 5:
@@ -476,8 +507,13 @@ def initialize_storage() -> None:
     with _db() as connection:
         connection.execute(
             "CREATE TABLE IF NOT EXISTS oauth_states ("
-            "state TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)"
+            "state TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, code_verifier TEXT)"
         )
+        oauth_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(oauth_states)")
+        }
+        if "code_verifier" not in oauth_columns:
+            connection.execute("ALTER TABLE oauth_states ADD COLUMN code_verifier TEXT")
         connection.execute(
             "CREATE TABLE IF NOT EXISTS tiktok_tokens ("
             "slot INTEGER PRIMARY KEY CHECK(slot = 1), payload TEXT NOT NULL, "
@@ -493,6 +529,10 @@ def initialize_storage() -> None:
             "status TEXT NOT NULL, publish_id TEXT, file_size INTEGER, "
             "tiktok_status TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, "
             "retry_safe INTEGER NOT NULL DEFAULT 0, "
+            "mode TEXT NOT NULL DEFAULT 'draft', title TEXT, privacy_level TEXT, "
+            "disable_comment INTEGER NOT NULL DEFAULT 0, "
+            "disable_duet INTEGER NOT NULL DEFAULT 0, "
+            "disable_stitch INTEGER NOT NULL DEFAULT 0, "
             "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
             "UNIQUE(open_id, editor_job_id))"
         )
@@ -502,6 +542,26 @@ def initialize_storage() -> None:
         if "retry_safe" not in columns:
             connection.execute(
                 "ALTER TABLE draft_uploads ADD COLUMN retry_safe INTEGER NOT NULL DEFAULT 0"
+            )
+        if "mode" not in columns:
+            connection.execute(
+                "ALTER TABLE draft_uploads ADD COLUMN mode TEXT NOT NULL DEFAULT 'draft'"
+            )
+        if "title" not in columns:
+            connection.execute("ALTER TABLE draft_uploads ADD COLUMN title TEXT")
+        if "privacy_level" not in columns:
+            connection.execute("ALTER TABLE draft_uploads ADD COLUMN privacy_level TEXT")
+        if "disable_comment" not in columns:
+            connection.execute(
+                "ALTER TABLE draft_uploads ADD COLUMN disable_comment INTEGER NOT NULL DEFAULT 0"
+            )
+        if "disable_duet" not in columns:
+            connection.execute(
+                "ALTER TABLE draft_uploads ADD COLUMN disable_duet INTEGER NOT NULL DEFAULT 0"
+            )
+        if "disable_stitch" not in columns:
+            connection.execute(
+                "ALTER TABLE draft_uploads ADD COLUMN disable_stitch INTEGER NOT NULL DEFAULT 0"
             )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS ix_draft_uploads_open_created "

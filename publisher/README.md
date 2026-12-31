@@ -1,6 +1,9 @@
-# TikTok Publisher — cargas de borrador
+# TikTok Publisher — borradores y publicación directa
 
-Servicio FastAPI separado. El generador conserva los videos en `JOBS_DIR`; el Publisher consulta su API por HTTP, valida y transfiere el MP4 a TikTok Inbox con `FILE_UPLOAD`. No usa Direct Post. El usuario termina la publicación desde TikTok.
+Servicio FastAPI separado. El generador conserva los videos en `JOBS_DIR`; el Publisher consulta su API por HTTP, valida y transfiere el MP4 a TikTok con `FILE_UPLOAD`. Admite dos modos:
+
+- **Borrador** (`video.upload`): envía el video a TikTok Inbox; el usuario revisa y termina la publicación desde la aplicación TikTok.
+- **Publicación directa** (`video.publish`): consulta Query Creator Info antes de cada envío, valida privacidad/interacciones/duración y publica con `POST /v2/post/publish/video/init/`. Requiere que la app tenga `video.publish` aprobado; antes de superar la auditoría de TikTok las publicaciones directas pueden quedar limitadas a `SELF_ONLY` (privado).
 
 ## Variables de entorno
 
@@ -13,6 +16,7 @@ Compose carga únicamente `publisher/.env`. No se copia a la imagen. En todos lo
 | `TIKTOK_CLIENT_KEY` | Client Key de la aplicación registrada en TikTok. |
 | `TIKTOK_CLIENT_SECRET` | Secreto de la aplicación; solo backend. |
 | `TIKTOK_REDIRECT_URI` | URL exacta registrada en TikTok; HTTPS en production. |
+| `TIKTOK_OAUTH_SCOPES` | Opcional; permisos separados por comas. Por defecto `video.upload,video.publish`. |
 | `PUBLISHER_API_KEY` | Clave aleatoria, mínimo 32 caracteres, para rutas administrativas. |
 | `TOKEN_ENCRYPTION_KEY` | Clave Fernet estable usada para cifrar tokens OAuth. |
 | `PUBLISHER_DATABASE` | Opcional; ruta SQLite, por defecto `/data/publisher.sqlite3`. |
@@ -32,11 +36,11 @@ cd /ruta/al/proyecto/publisher
 cp .env.example .env
 python -c 'import secrets; print("PUBLISHER_API_KEY=" + secrets.token_urlsafe(48))'
 python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
-python -c 'import secrets; print("PUBLISHER_UI_PASSWORD=" + secrets.token_urlsafe(32)); print("PUBLISHER_UI_SESSION_SECRET=" + secrets.token_urlsafe(48)); print("OBSERVA1_API_KEY=" + secrets.token_urlsafe(48))'
+python -c 'import secrets; print("PUBLISHER_UI_PASSWORD=123456"); print("PUBLISHER_UI_SESSION_SECRET=" + secrets.token_urlsafe(48)); print("OBSERVA1_API_KEY=" + secrets.token_urlsafe(48))'
 chmod 600 ../.env .env
 ```
 
-Usa `PUBLISHER_API_KEY` idéntica en ambos `.env`; pega la clave Fernet como `TOKEN_ENCRYPTION_KEY`. Coloca `PUBLISHER_UI_PASSWORD`, `PUBLISHER_UI_SESSION_SECRET` (mínimo 32 bytes aleatorios) y `OBSERVA1_API_KEY` solo en el `.env` raíz; copia `OBSERVA1_API_KEY` a `publisher/.env`. No pongas las claves en la línea de comandos ni en el historial del shell. Completa credenciales TikTok y callback HTTPS solo en `publisher/.env`. Mantén copias cifradas y fuera del VPS de ambos `.env` y de la base de datos. La clave Fernet no se puede regenerar si hay tokens cifrados: perderla vuelve esos tokens irrecuperables. Para rotarla, primero revoca/desconecta la cuenta con la clave anterior y vuelve a autorizarla después de instalar la clave nueva. No sobrescribas la clave antes de esa migración.
+Usa `PUBLISHER_API_KEY` idéntica en ambos `.env`; pega la clave Fernet como `TOKEN_ENCRYPTION_KEY`. Coloca `PUBLISHER_UI_PASSWORD` (por defecto `123456`, mínimo 6 caracteres), `PUBLISHER_UI_SESSION_SECRET` (mínimo 32 bytes aleatorios) y `OBSERVA1_API_KEY` solo en el `.env` raíz; copia `OBSERVA1_API_KEY` a `publisher/.env`. No pongas las claves en la línea de comandos ni en el historial del shell. Completa credenciales TikTok y callback HTTPS solo en `publisher/.env`. Mantén copias cifradas y fuera del VPS de ambos `.env` y de la base de datos. La clave Fernet no se puede regenerar si hay tokens cifrados: perderla vuelve esos tokens irrecuperables. Para rotarla, primero revoca/desconecta la cuenta con la clave anterior y vuelve a autorizarla después de instalar la clave nueva. No sobrescribas la clave antes de esa migración.
 
 La carpeta `publisher/data` debe quedar con modo `0700` y SQLite con `0600`. El contenedor corre como UID/GID 10001, así que en Linux prepara el volumen con:
 
@@ -48,7 +52,7 @@ Para un respaldo coherente con servicio activo, detén el contenedor y copia `pu
 
 ## Desarrollo local
 
-1. En TikTok for Developers registra Login Kit y Content Posting API y solicita `video.upload`. El flujo no necesita `video.publish` ni `user.info.basic`. TikTok debe aprobar el producto/scope y la cuenta debe otorgar consentimiento; este código no implica esa aprobación.
+1. En TikTok for Developers registra Login Kit y Content Posting API. Solicita `video.upload` para borradores y `video.publish` si vas a usar publicación directa (activa Direct Post en el portal de la app). Ajusta `TIKTOK_OAUTH_SCOPES` a los permisos aprobados. TikTok debe aprobar el producto/scope y la cuenta debe otorgar consentimiento; este código no implica esa aprobación. El flujo OAuth usa PKCE (`code_challenge` S256 y `code_verifier` de un solo uso ligado al `state`).
 2. Registra exactamente el valor de `TIKTOK_REDIRECT_URI` en la aplicación.
 3. Crea `publisher/.env` según el bloque de secretos y ajusta `ENVIRONMENT=development` si el callback local usa HTTP. No uses esa excepción en production. Mantén `EDITOR_BASE_URL=http://web:8000` para la red Docker compartida.
 4. Crea el volumen con dueño `10001:10001` y modo `0700`:
@@ -66,13 +70,16 @@ Para un respaldo coherente con servicio activo, detén el contenedor y copia `pu
 
    El puerto está publicado solo en `127.0.0.1:8100`; Swagger local queda en `http://127.0.0.1:8100/docs`.
 
-`GET /health` no requiere autenticación. `GET /tiktok/connect`, `GET /tiktok/connection` y `POST /tiktok/disconnect` requieren el header `X-Publisher-Api-Key`. El callback `/tiktok/callback` es público para que TikTok pueda devolver el código, valida `state` de un solo uso y nunca retorna tokens. Disconnect revoca el access token con TikTok y luego borra el registro local.
+`GET /health` no requiere autenticación. `GET /tiktok/connect`, `GET /tiktok/connection`, `POST /tiktok/disconnect`, `GET /tiktok/creator-info`, `POST /tiktok/upload-draft` y `POST /tiktok/upload-direct` requieren el header `X-Publisher-Api-Key`. El callback `/tiktok/callback` es público para que TikTok pueda devolver el código, valida `state` de un solo uso con su `code_verifier` PKCE y nunca retorna tokens. Disconnect revoca el access token con TikTok y luego borra el registro local.
 
 ## Enviar desde la interfaz del generador
 
 La interfaz tiene un panel TikTok que usa una sesión administrativa de un solo operador. Configura `PUBLISHER_UI_PASSWORD` y `PUBLISHER_UI_SESSION_SECRET` en el `.env` de la raíz. La cookie de sesión es `HttpOnly`, `SameSite=Strict` y en `ENVIRONMENT=production` requiere HTTPS. El navegador nunca recibe `PUBLISHER_API_KEY` ni tokens OAuth.
 
-En el panel, inicia sesión, pulsa **Conectar cuenta TikTok**, autoriza la aplicación en la ventana emergente, elige una cuenta y un video terminado, confirma el envío y sigue el estado. `DRAFT_UPLOADED` significa que TikTok lo envió al Inbox; no significa publicación. El usuario termina la publicación desde la aplicación TikTok.
+En el panel, inicia sesión, pulsa **Conectar o reautorizar TikTok**, autoriza la aplicación en la ventana emergente, elige una cuenta y un video terminado, y sigue el estado.
+
+- **Borrador (`video.upload`)**: pulsa **Enviar a TikTok como borrador**. `DRAFT_UPLOADED` significa que TikTok lo envió al Inbox; no significa publicación. El usuario termina la publicación desde la aplicación TikTok.
+- **Publicación directa (`video.publish`)**: el panel consulta la cuenta y muestra su apodo/usuario, niveles de privacidad permitidos, interacciones disponibles y duración máxima. Escribe el caption, elige privacidad e interacciones, marca el consentimiento explícito y pulsa **Publicar directamente en TikTok**. El Publisher vuelve a consultar Query Creator Info justo antes de inicializar para no usar opciones obsoletas. `PUBLISHED` indica que TikTok confirmó `PUBLISH_COMPLETE`.
 
 ## Enviar un video generado por API
 
@@ -87,11 +94,22 @@ curl -X POST http://127.0.0.1:8100/tiktok/upload-draft \
 unset PUBLISHER_API_KEY
 ```
 
-La respuesta `202` incluye `draft_job_id`. Consulta `GET /tiktok/jobs/{draft_job_id}` con el mismo header. Los estados Publisher son `PENDING`, `VALIDATING`, `INITIALIZING`, `UPLOADING`, `PROCESSING`, `DRAFT_UPLOADED`, `PUBLISHED_BY_USER`, `REQUIRES_REAUTHORIZATION` o `FAILED`. Solo `DRAFT_UPLOADED` significa que TikTok informó `SEND_TO_USER_INBOX`; no significa que el video ya se publicó. `PUBLISH_COMPLETE` se muestra como `PUBLISHED_BY_USER`.
+La respuesta `202` incluye `draft_job_id`. Consulta `GET /tiktok/jobs/{draft_job_id}` con el mismo header. Los estados Publisher son `PENDING`, `VALIDATING`, `INITIALIZING`, `UPLOADING`, `PROCESSING`, `DRAFT_UPLOADED`, `PUBLISHED_BY_USER`, `PUBLISHED`, `REQUIRES_REAUTHORIZATION` o `FAILED`. Solo `DRAFT_UPLOADED` significa que TikTok informó `SEND_TO_USER_INBOX`; no significa que el video ya se publicó. En modo directo, `PUBLISH_COMPLETE` se muestra como `PUBLISHED`; en borrador, como `PUBLISHED_BY_USER`.
+
+Para publicación directa, consulta primero `GET /tiktok/creator-info?open_id=...` (mismo header) y envía:
+
+```bash
+curl -X POST http://127.0.0.1:8100/tiktok/upload-direct \
+  -H "X-Publisher-Api-Key: ${PUBLISHER_API_KEY}" \
+  -H 'Content-Type: application/json' \
+  -d '{"job_id":"UUID_V4_DEL_GENERADOR","title":"Casa en venta","privacy_level":"SELF_ONLY","disable_comment":false,"disable_duet":true,"disable_stitch":false}'
+```
+
+`privacy_level` debe estar entre los `privacy_level_options` devueltos por TikTok; si la cuenta tiene desactivados comentarios, duetos o stitch, las opciones correspondientes deben enviarse desactivadas. El Publisher repite la consulta de creator info dentro del worker antes de llamar a `video/init/` y rechaza el envío si la privacidad, interacciones o duración ya no son válidas.
 
 `description` es opcional y se conserva en el historial como texto de apoyo. La inicialización oficial de un video draft solo recibe `source_info`; el Publisher no afirma que haya enviado una descripción/caption a TikTok.
 
-La repetición del mismo `job_id` para la misma cuenta devuelve la operación existente y no vuelve a inicializar una carga. El historial ofrece reintento solo si el worker persistió que el fallo ocurrió antes de empezar la inicialización remota. Si la inicialización pudo llegar a TikTok, el reintento queda bloqueado y se debe revisar el estado en TikTok para evitar duplicados.
+La repetición del mismo `job_id` para la misma cuenta devuelve la operación existente y no vuelve a inicializar una carga; un mismo video no puede registrarse a la vez como borrador y como publicación directa para la misma cuenta. El historial ofrece reintento solo si el worker persistió que el fallo ocurrió antes de empezar la inicialización remota. Si la inicialización pudo llegar a TikTok, el reintento queda bloqueado y se debe revisar el estado en TikTok para evitar duplicados.
 
 El Publisher valida contenedor, códec, resolución, frecuencia, duración, tamaño y contenido con `ffprobe`. Descarga al temporal por streaming y lo elimina al terminar. TikTok documenta MP4/MOV/WebM, H.264/H.265/VP8/VP9, 23–60 FPS, lados de 360–4096 píxeles, hasta 10 minutos y 4 GB. La implementación admite MP4/MOV, que son los contenedores del generador actual.
 
@@ -103,34 +121,20 @@ La identidad disponible en esta arquitectura es el `open_id` que devuelve TikTok
 
 ## Despliegue en Hostinger VPS
 
-Este runbook no cambia DNS, firewall, reverse proxy ni certificados.
+La guía completa está en [deploy/HOSTINGER_VPS.md](../deploy/HOSTINGER_VPS.md). El repositorio incluye:
 
-1. Desde tu equipo, accede con `ssh usuario@IP_DEL_VPS`. Usa una cuenta Linux con `sudo` y autenticación SSH configurada.
-2. Ubica el checkout en, por ejemplo, `/opt/generador-videos`; actualiza el repo por el mecanismo ya usado en el VPS y confirma que no haya cambios locales.
-3. Instala Docker Engine y el plugin Compose siguiendo la documentación oficial de Docker para la distribución Linux del VPS. Comprueba `docker --version` y `docker compose version`.
-4. Crea por separado `.env` en la raíz desde `.env.example` y `publisher/.env` desde `publisher/.env.example`. Usa el mismo `PUBLISHER_API_KEY` en ambos, y el mismo `OBSERVA1_API_KEY` en raíz y Publisher. Genera `PUBLISHER_UI_PASSWORD` y una `PUBLISHER_UI_SESSION_SECRET` aleatoria de al menos 32 bytes. Configura las credenciales TikTok y callback HTTPS solo en `publisher/.env`. Aplica `chmod 600 .env publisher/.env`. Nunca copies el secreto del Publisher al HTML o JavaScript.
-5. Prepara el volumen y revisa ambas configuraciones:
+- `scripts/bootstrap-hostinger-vps.sh`: prepara Ubuntu/Debian en la VPS, instala Docker/Compose, crea `/opt/AutoEditVideo` y genera los `.env` con secretos aleatorios sin sobrescribir archivos existentes.
+- `scripts/validate_vps_env.py`: valida ambos `.env` antes de desplegar (producción, HTTPS, scopes, claves coincidentes, Fernet y dominio).
+- `scripts/deploy-remote.sh`: construye y levanta generador, Publisher y Proxy Caddy opcional, y verifica `/health/ready` y `/health`.
+- `scripts/deploy-from-local.sh`: despliegue manual por SSH/rsync desde tu equipo.
+- `.github/workflows/deploy.yml`: despliegue automático tras **CI Tests** en `main` (o manual con `workflow_dispatch`).
+- `docker-compose.proxy.yml` + `deploy/Caddyfile`: Caddy con HTTPS automático y `/tiktok/callback` enrutado al Publisher, activable con `DOMAIN` y `ENABLE_CADDY_PROXY=true` en el `.env` raíz.
 
-   ```bash
-   cd /opt/generador-videos
-   sudo install -d -o 10001 -g 10001 -m 0700 publisher/data
-   docker compose config
-   docker compose -f publisher/docker-compose.yml config
-   docker compose up -d --build
-   docker compose -f publisher/docker-compose.yml up -d --build
-   docker compose ps
-   docker compose -f publisher/docker-compose.yml ps
-   ```
-
-6. Configura el reverse proxy HTTPS ya existente: sitio principal al upstream `127.0.0.1:8000`; callback público exacto de TikTok al upstream `127.0.0.1:8100`. No expongas directamente esos puertos por firewall. Configura los logs del proxy para omitir query parameters del callback OAuth. No se modificaron DNS, firewall, certificados ni proxy.
-7. Verifica `https://TU_DOMINIO/health` para el editor y, por SSH, `curl -fsS http://127.0.0.1:8100/health` para el Publisher. Inicia sesión en el panel TikTok de la UI, completa OAuth y envía un video de prueba autorizado. La API key no debe ponerse en URL ni en frontend.
-8. Revisa logs con `docker compose -f publisher/docker-compose.yml logs --tail=100` y evita activar trazas HTTP que impriman cuerpos o headers.
-9. Reinicia ambos servicios con sus respectivos `docker compose restart`. Para actualizar, revisa cambios y reconstruye ambos con `up -d --build`.
-10. Antes de despliegues y periódicamente, respalda la base y el `.env` cifrados fuera del VPS. Prueba recuperación en un entorno aislado.
+En la VPS, los `.env` no se sincronizan desde Git: deben existir en `/opt/AutoEditVideo/.env` y `/opt/AutoEditVideo/publisher/.env` con `chmod 600`. El bootstrap los crea y sincroniza `PUBLISHER_API_KEY`, `OBSERVA1_API_KEY` y `TOKEN_ENCRYPTION_KEY`; solo hay que completar las credenciales de TikTok y el dominio. Si TikTok aún no aprobó Direct Post, usa `TIKTOK_OAUTH_SCOPES=video.upload`.
 
 ## Pruebas y límites verificados
 
-Las pruebas unitarias se ejecutan con `uv run --with-requirements publisher/requirements.txt --with pytest pytest -q publisher`. No publican videos reales. La aprobación de `video.upload` y una carga real requieren credenciales y cuenta autorizada; no se han afirmado como probadas.
+Las pruebas unitarias se ejecutan con `uv run --with-requirements publisher/requirements.txt --with pytest pytest -q publisher`. No publican videos reales. La aprobación de `video.upload`/`video.publish` y cualquier carga real requieren credenciales, app aprobada y cuenta autorizada; no se han afirmado como probadas.
 
 `ENVIRONMENT` controla las validaciones del servicio, no cambia endpoints ni convierte credenciales. Para Sandbox y Production usa la Client Key/Secret que TikTok asignó a cada entorno y consérvalas separadas. Este código no detecta ni intercambia credenciales automáticamente; la disponibilidad de Content Posting API en Sandbox se debe verificar en el portal.
 

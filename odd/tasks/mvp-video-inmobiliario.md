@@ -301,3 +301,11 @@ Criterios de aceptación:
 ### L13 — Teléfono superior más visible y animado
 "quiero que el numero que aparece en la parte superior sea un poco mas grande y tenga animaciones donde entra el numero de telefono mas grande que se note sutilmente"
 (Asociado a S11, S13 y T17.)
+
+### L14 — TikTok directo y Buffer en espera
+"subir directamente a TikTok como borrador... y además soportar publicación directa según la guía oficial... Buffer en espera"
+(Asociado a la integración Publisher: OAuth con PKCE, borrador con `video.upload`, Direct Post con `video.publish`, Query Creator Info y consentimiento explícito en UI; Buffer conservado pero inactivo.)
+
+### L15 — Despliegue en Hostinger VPS IaaS
+"ahora quiero que este programa se pueda subir a un vps de hostinger a una IaaS para que funcione todo bien"
+(Se añade bootstrap de VPS Ubuntu/Debian, generación/validación de `.env` de producción, despliegue automático y manual por SSH/rsync, proxy Caddy opcional con HTTPS automático y callbacks `/tiktok/callback` al Publisher, y guía `deploy/HOSTINGER_VPS.md`.)

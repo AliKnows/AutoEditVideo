@@ -83,8 +83,15 @@ class BufferService:
     async def verify_connection(self) -> dict[str, Any]:
         """Verifica credenciales de Buffer y retorna estado de conexi\u00f3n."""
         try:
-            account = await self.client.get_account()
-            orgs = account.get("organizations", [])
+            raw_account = await self.client.get_account()
+            account = (
+                raw_account.get("account", raw_account)
+                if isinstance(raw_account, dict)
+                else {}
+            )
+            if not isinstance(account, dict):
+                account = {}
+            orgs = account.get("organizations") or []
             return {
                 "connected": True,
                 "provider": "buffer",
@@ -122,15 +129,22 @@ class BufferService:
         channels = raw.get("channels", []) if isinstance(raw, dict) else []
         result_channels: list[BufferChannel] = []
         for c in channels:
+            if not isinstance(c, dict):
+                continue
+            paused = c.get("isQueuePaused")
+            if paused is None:
+                can_publish = bool(c.get("can_publish", False))
+            else:
+                can_publish = not bool(paused)
             result_channels.append(
                 BufferChannel(
-                    channel_id=str(c.get("id", "")),
-                    profile_id=str(c.get("id", "")),
-                    platform=str(c.get("service", "unknown")),
-                    handle=str(c.get("displayName", "") or ""),
+                    channel_id=str(c.get("id", c.get("channel_id", ""))),
+                    profile_id=str(c.get("id", c.get("channel_id", ""))),
+                    platform=str(c.get("service", c.get("platform", "unknown"))),
+                    handle=str(c.get("displayName", c.get("handle", "")) or ""),
                     name=str(c.get("name", "") or ""),
-                    is_active=not bool(c.get("isQueuePaused", False)),
-                    can_publish=not bool(c.get("isQueuePaused", False)),
+                    is_active=can_publish,
+                    can_publish=can_publish,
                     capabilities=[],
                 )
             )

@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -26,6 +26,7 @@ from app.config import get_settings
 router = APIRouter(prefix="/api/tiktok", tags=["TikTok"])
 SESSION_COOKIE = "publisher_ui_session"
 SESSION_TTL_SECONDS = 8 * 60 * 60
+MIN_UI_PASSWORD_LENGTH = 6
 PUBLISHER_TIMEOUT = httpx.Timeout(20, connect=5)
 LOGIN_FAILURES: dict[str, tuple[int, float]] = {}
 
@@ -40,11 +41,21 @@ class DraftRequest(BaseModel):
     description: str | None = Field(default=None, max_length=2200)
 
 
+class DirectRequest(BaseModel):
+    job_id: str = Field(min_length=36, max_length=36)
+    open_id: str | None = Field(default=None, min_length=1, max_length=256)
+    title: str = Field(min_length=1, max_length=2200)
+    privacy_level: str = Field(min_length=1, max_length=64)
+    disable_comment: bool = False
+    disable_duet: bool = False
+    disable_stitch: bool = False
+
+
 def _configured_session() -> tuple[str, str]:
     settings = get_settings()
     password = settings.publisher_ui_password
     secret = settings.publisher_ui_session_secret
-    if len(password) < 16 or len(secret) < 32:
+    if len(password) < MIN_UI_PASSWORD_LENGTH or len(secret) < 32:
         raise HTTPException(
             status_code=503,
             detail="El acceso administrativo de TikTok no está configurado.",
@@ -120,7 +131,7 @@ def _record_login_failure(client_id: str, now: float) -> None:
 def session_status(request: Request) -> dict[str, bool]:
     settings = get_settings()
     configured = bool(
-        len(settings.publisher_ui_password) >= 16
+        len(settings.publisher_ui_password) >= MIN_UI_PASSWORD_LENGTH
         and len(settings.publisher_ui_session_secret) >= 32
     )
     publisher_configured = bool(settings.publisher_base_url and settings.publisher_api_key)
@@ -185,7 +196,16 @@ async def publisher_json(method: str, path: str, *, json: dict[str, Any] | None 
             429: "Se alcanzó un límite temporal de solicitudes o borradores.",
             503: "El Publisher no está disponible o necesita configuración.",
         }
-        detail = details.get(status_code, "El Publisher no pudo completar la operación.")
+        provider_detail = None
+        if status_code in {400, 403, 404, 409, 422, 429}:
+            try:
+                payload = response.json()
+                candidate = payload.get("detail") if isinstance(payload, dict) else None
+                if isinstance(candidate, str) and 0 < len(candidate.strip()) <= 300:
+                    provider_detail = candidate.strip()
+            except ValueError:
+                provider_detail = None
+        detail = provider_detail or details.get(status_code, "El Publisher no pudo completar la operación.")
         raise HTTPException(status_code=status_code, detail=detail)
     try:
         result = response.json()
@@ -242,6 +262,12 @@ def _public_upload(job: dict[str, Any]) -> dict[str, Any]:
     return {
         "draft_job_id": job.get("draft_job_id"),
         "job_id": job.get("job_id"),
+        "mode": job.get("mode") or "draft",
+        "title": job.get("title"),
+        "privacy_level": job.get("privacy_level"),
+        "disable_comment": bool(job.get("disable_comment")),
+        "disable_duet": bool(job.get("disable_duet")),
+        "disable_stitch": bool(job.get("disable_stitch")),
         "open_id": job.get("open_id"),
         "status": job.get("status"),
         "retryable": bool(job.get("retryable")),
@@ -249,6 +275,32 @@ def _public_upload(job: dict[str, Any]) -> dict[str, Any]:
         "created_at": job.get("created_at"),
         "updated_at": job.get("updated_at"),
         "message": job.get("message"),
+    }
+
+
+@router.get("/creator-info", dependencies=[Depends(require_ui_session)])
+async def creator_info(
+    open_id: str | None = Query(default=None, min_length=1, max_length=256),
+) -> dict[str, Any]:
+    path = "/tiktok/creator-info"
+    if open_id:
+        path += "?" + urlencode({"open_id": open_id})
+    data = await publisher_json("GET", path)
+    options = data.get("privacy_level_options")
+    max_duration = data.get("max_video_post_duration_sec")
+    return {
+        "creator_avatar_url": str(data.get("creator_avatar_url") or ""),
+        "creator_username": str(data.get("creator_username") or ""),
+        "creator_nickname": str(data.get("creator_nickname") or ""),
+        "privacy_level_options": [
+            str(option) for option in options if isinstance(option, str) and option
+        ]
+        if isinstance(options, list)
+        else [],
+        "comment_disabled": bool(data.get("comment_disabled")),
+        "duet_disabled": bool(data.get("duet_disabled")),
+        "stitch_disabled": bool(data.get("stitch_disabled")),
+        "max_video_post_duration_sec": max_duration if isinstance(max_duration, int) else 0,
     }
 
 
@@ -315,6 +367,39 @@ async def send_draft(payload: DraftRequest) -> dict[str, Any]:
         "POST",
         "/tiktok/upload-draft",
         json={"job_id": payload.job_id, "open_id": payload.open_id, "description": payload.description},
+    )
+    return _public_upload(result)
+
+
+@router.post("/direct", status_code=202, dependencies=[Depends(require_ui_session)])
+async def send_direct(payload: DirectRequest) -> dict[str, Any]:
+    try:
+        parsed = uuid.UUID(payload.job_id, version=4)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="El video seleccionado no es válido.") from exc
+    if str(parsed) != payload.job_id:
+        raise HTTPException(status_code=422, detail="El video seleccionado no es válido.")
+    try:
+        status = jobs.read_status(payload.job_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="No se encontró el video seleccionado.") from exc
+    if status.get("status") != "done" or not status.get("video"):
+        raise HTTPException(status_code=409, detail="El video todavía no terminó de generarse.")
+    video_path = (jobs.job_dir(payload.job_id) / Path(str(status["video"])).name).resolve()
+    if not video_path.is_relative_to(jobs.job_dir(payload.job_id).resolve()) or not video_path.is_file():
+        raise HTTPException(status_code=404, detail="El archivo de video ya no está disponible.")
+    result = await publisher_json(
+        "POST",
+        "/tiktok/upload-direct",
+        json={
+            "job_id": payload.job_id,
+            "open_id": payload.open_id,
+            "title": payload.title,
+            "privacy_level": payload.privacy_level,
+            "disable_comment": payload.disable_comment,
+            "disable_duet": payload.disable_duet,
+            "disable_stitch": payload.disable_stitch,
+        },
     )
     return _public_upload(result)
 

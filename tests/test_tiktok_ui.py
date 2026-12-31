@@ -33,6 +33,35 @@ def test_ui_has_buffer_connection_and_publish_controls(tiktok_client):
     assert "Historial de publicaciones" in page
 
 
+def test_ui_has_direct_tiktok_draft_controls_and_buffer_on_hold(tiktok_client):
+    page = tiktok_client.get("/").text
+    assert 'id="tiktokCard"' in page
+    assert 'id="tiktokConnectButton"' in page
+    assert 'id="tiktokUploadButton"' in page
+    assert 'id="tiktokVideoSelect"' in page
+    assert 'id="tiktokHistory"' in page
+    assert "Enviar a TikTok como borrador" in page
+    assert "Content Posting API" in page
+    assert "Reintentar carga" in page
+    assert 'id="bufferCard"' in page
+    assert "En espera" in page
+    assert "Buffer en espera" in page
+    assert page.index('id="tiktokCard"') < page.index('id="bufferCard"')
+
+
+def test_ui_has_direct_post_controls_and_creator_options(tiktok_client):
+    page = tiktok_client.get("/").text
+    assert 'id="tiktokDirectUploadButton"' in page
+    assert 'id="tiktokDirectPrivacy"' in page
+    assert 'id="tiktokDirectTitle"' in page
+    assert 'id="tiktokDirectConsent"' in page
+    assert 'id="tiktokDirectComments"' in page
+    assert 'id="tiktokDirectDuet"' in page
+    assert 'id="tiktokDirectStitch"' in page
+    assert "Publicar directamente en TikTok" in page
+    assert "video.publish" in page
+
+
 def test_session_login_is_http_only_and_bad_password_is_rejected(tiktok_client):
     bad = tiktok_client.post("/api/tiktok/session", json={"password": "incorrect"})
     assert bad.status_code == 401
@@ -42,6 +71,16 @@ def test_session_login_is_http_only_and_bad_password_is_rejected(tiktok_client):
     cookie = tiktok_client.cookies.get("publisher_ui_session")
     assert cookie
     assert "HttpOnly" in tiktok_client.cookies.jar._cookies["testserver.local"]["/"]["publisher_ui_session"]._rest
+
+
+def test_six_character_operator_password_is_accepted(tiktok_client, monkeypatch):
+    monkeypatch.setenv("PUBLISHER_UI_PASSWORD", "123456")
+    session = tiktok_client.get("/api/tiktok/session")
+    assert session.status_code == 200
+    assert session.json()["configured"] is True
+    response = tiktok_client.post("/api/tiktok/session", json={"password": "123456"})
+    assert response.status_code == 200
+    assert response.json()["authenticated"] is True
 
 
 def test_production_session_cookie_is_secure(tiktok_client, monkeypatch):
@@ -127,6 +166,78 @@ def test_completed_video_list_and_draft_request_are_server_side(tiktok_client, m
     ]
     assert "publisher-key-for-tests" not in response.text
     assert "do-not-forward-draft-token" not in response.text
+
+
+def test_creator_info_and_direct_post_are_proxied_server_side(tiktok_client, monkeypatch):
+    _login(tiktok_client)
+    job_id = jobs.create_job({"titulo": "Casa", "ubicacion": "Centro"})
+    video_path = jobs.job_dir(job_id) / "video.mp4"
+    video_path.write_bytes(b"\x00\x00\x00\x18ftypisom")
+    jobs.update_status(job_id, status="done", video="video.mp4")
+
+    calls = []
+
+    async def fake_request(method, path, **kwargs):
+        calls.append((method, path, kwargs.get("json")))
+        if path.startswith("/tiktok/creator-info"):
+            return {
+                "creator_avatar_url": "",
+                "creator_username": "creator",
+                "creator_nickname": "Creator",
+                "privacy_level_options": ["SELF_ONLY"],
+                "comment_disabled": False,
+                "duet_disabled": True,
+                "stitch_disabled": False,
+                "max_video_post_duration_sec": 300,
+                "access_token": "do-not-forward-creator-token",
+            }
+        return {
+            "draft_job_id": "direct-1",
+            "job_id": job_id,
+            "mode": "direct",
+            "title": "Casa en venta",
+            "privacy_level": "SELF_ONLY",
+            "status": "PENDING",
+            "access_token": "do-not-forward-direct-token",
+        }
+
+    monkeypatch.setattr(tiktok, "publisher_json", fake_request)
+    info = tiktok_client.get("/api/tiktok/creator-info", params={"open_id": "account-1"})
+    assert info.status_code == 200
+    assert info.json()["privacy_level_options"] == ["SELF_ONLY"]
+    assert "do-not-forward-creator-token" not in info.text
+
+    direct = tiktok_client.post(
+        "/api/tiktok/direct",
+        json={
+            "job_id": job_id,
+            "open_id": "account-1",
+            "title": "Casa en venta",
+            "privacy_level": "SELF_ONLY",
+            "disable_comment": False,
+            "disable_duet": True,
+            "disable_stitch": False,
+        },
+    )
+    assert direct.status_code == 202
+    assert direct.json()["mode"] == "direct"
+    assert "do-not-forward-direct-token" not in direct.text
+    assert calls == [
+        ("GET", "/tiktok/creator-info?open_id=account-1", None),
+        (
+            "POST",
+            "/tiktok/upload-direct",
+            {
+                "job_id": job_id,
+                "open_id": "account-1",
+                "title": "Casa en venta",
+                "privacy_level": "SELF_ONLY",
+                "disable_comment": False,
+                "disable_duet": True,
+                "disable_stitch": False,
+            },
+        ),
+    ]
 
 
 def test_draft_request_rejects_unfinished_or_missing_job(tiktok_client):

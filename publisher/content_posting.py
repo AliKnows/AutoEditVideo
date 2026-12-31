@@ -14,6 +14,8 @@ from typing import Any
 import httpx
 
 DRAFT_INIT_URL = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
+DIRECT_INIT_URL = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+CREATOR_INFO_URL = "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
 STATUS_URL = "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
 MIN_CHUNK_BYTES = 5 * 1024 * 1024
 MAX_CHUNK_BYTES = 64 * 1024 * 1024
@@ -230,6 +232,159 @@ async def initialize_draft(
             message = "TikTok limitó las solicitudes; intenta más tarde."
         else:
             message = "TikTok rechazó la inicialización del borrador."
+        raise ContentPostingError(code, message)
+    data = result.get("data") or {}
+    publish_id = data.get("publish_id") if isinstance(data, dict) else None
+    upload_url = data.get("upload_url") if isinstance(data, dict) else None
+    if not isinstance(publish_id, str) or not publish_id or len(publish_id) > 64:
+        raise ContentPostingError("TIKTOK_RESPONSE_INVALID", "TikTok no devolvió un publish_id válido.")
+    return publish_id, _validate_upload_url(upload_url)
+
+
+async def query_creator_info(client: httpx.AsyncClient, access_token: str) -> dict[str, Any]:
+    """Query TikTok creator info required before every direct post."""
+    try:
+        response = await client.post(
+            CREATOR_INFO_URL,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json; charset=UTF-8",
+            },
+        )
+        response.raise_for_status()
+        result = response.json()
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        code = "access_token_invalid" if status_code == 401 else "RATE_LIMITED" if status_code == 429 else "TIKTOK_UNAVAILABLE"
+        try:
+            provider_error = exc.response.json().get("error", {})
+            if isinstance(provider_error, dict) and provider_error.get("code"):
+                code = str(provider_error["code"])
+        except (ValueError, AttributeError):
+            pass
+        if code == "scope_not_authorized":
+            message = "La cuenta debe volver a autorizar el permiso video.publish."
+        elif code in {"access_token_invalid", "access_token_expired"}:
+            message = "La autorización de TikTok expiró; vuelve a conectar la cuenta."
+        elif code == "rate_limit_exceeded" or status_code == 429:
+            message = "TikTok limitó las solicitudes; intenta más tarde."
+        else:
+            message = "TikTok no pudo consultar la información del creador."
+        raise ContentPostingError(code, message) from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ContentPostingError("TIKTOK_UNAVAILABLE", "TikTok no pudo consultar la información del creador.") from exc
+
+    if not isinstance(result, dict):
+        raise ContentPostingError("TIKTOK_RESPONSE_INVALID", "TikTok devolvió una respuesta inválida.")
+    error = result.get("error") or {}
+    if not isinstance(error, dict) or error.get("code") != "ok":
+        code = str(error.get("code", "TIKTOK_REJECTED")) if isinstance(error, dict) else "TIKTOK_REJECTED"
+        if code == "scope_not_authorized":
+            message = "La cuenta debe volver a autorizar el permiso video.publish."
+        else:
+            message = "TikTok rechazó la consulta de información del creador."
+        raise ContentPostingError(code, message)
+    data = result.get("data")
+    if not isinstance(data, dict):
+        raise ContentPostingError("TIKTOK_RESPONSE_INVALID", "TikTok no devolvió la información del creador.")
+    options = data.get("privacy_level_options")
+    if (
+        not isinstance(options, list)
+        or not options
+        or any(not isinstance(option, str) or not option for option in options)
+    ):
+        raise ContentPostingError("TIKTOK_RESPONSE_INVALID", "TikTok no devolvió niveles de privacidad válidos.")
+    booleans: dict[str, bool] = {}
+    for field in ("comment_disabled", "duet_disabled", "stitch_disabled"):
+        value = data.get(field)
+        if not isinstance(value, bool):
+            raise ContentPostingError("TIKTOK_RESPONSE_INVALID", "TikTok devolvió ajustes de interacción inválidos.")
+        booleans[field] = value
+    max_duration = data.get("max_video_post_duration_sec")
+    if isinstance(max_duration, bool) or not isinstance(max_duration, int) or max_duration <= 0:
+        raise ContentPostingError("TIKTOK_RESPONSE_INVALID", "TikTok devolvió una duración máxima inválida.")
+    return {
+        "creator_avatar_url": str(data.get("creator_avatar_url") or "")[:2048],
+        "creator_username": str(data.get("creator_username") or "")[:120],
+        "creator_nickname": str(data.get("creator_nickname") or "")[:120],
+        "privacy_level_options": list(dict.fromkeys(options)),
+        "comment_disabled": booleans["comment_disabled"],
+        "duet_disabled": booleans["duet_disabled"],
+        "stitch_disabled": booleans["stitch_disabled"],
+        "max_video_post_duration_sec": max_duration,
+    }
+
+
+async def initialize_direct(
+    client: httpx.AsyncClient,
+    access_token: str,
+    video_size: int,
+    *,
+    title: str,
+    privacy_level: str,
+    disable_comment: bool,
+    disable_duet: bool,
+    disable_stitch: bool,
+) -> tuple[str, str]:
+    """Initialize a Direct Post with FILE_UPLOAD and return publish_id and upload_url."""
+    chunk_size, total_chunk_count = chunk_plan(video_size)
+    try:
+        response = await client.post(
+            DIRECT_INIT_URL,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json; charset=UTF-8",
+            },
+            json={
+                "post_info": {
+                    "title": title,
+                    "privacy_level": privacy_level,
+                    "disable_duet": bool(disable_duet),
+                    "disable_comment": bool(disable_comment),
+                    "disable_stitch": bool(disable_stitch),
+                },
+                "source_info": {
+                    "source": "FILE_UPLOAD",
+                    "video_size": video_size,
+                    "chunk_size": chunk_size,
+                    "total_chunk_count": total_chunk_count,
+                },
+            },
+        )
+        response.raise_for_status()
+        result = response.json()
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        code = "access_token_invalid" if status_code == 401 else "RATE_LIMITED" if status_code == 429 else "TIKTOK_UNAVAILABLE"
+        try:
+            provider_error = exc.response.json().get("error", {})
+            if isinstance(provider_error, dict) and provider_error.get("code"):
+                code = str(provider_error["code"])
+        except (ValueError, AttributeError):
+            pass
+        if code == "scope_not_authorized":
+            message = "La cuenta debe volver a autorizar el permiso video.publish."
+        elif code == "rate_limit_exceeded" or status_code == 429:
+            message = "TikTok limitó las solicitudes; intenta más tarde."
+        elif code in {"privacy_level_option_not_valid", "invalid_params"}:
+            message = "TikTok rechazó los ajustes de publicación; vuelve a consultar la información del creador."
+        else:
+            message = "TikTok no pudo iniciar la publicación directa."
+        raise ContentPostingError(code, message) from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ContentPostingError("TIKTOK_UNAVAILABLE", "TikTok no pudo iniciar la publicación directa.") from exc
+
+    if not isinstance(result, dict):
+        raise ContentPostingError("TIKTOK_RESPONSE_INVALID", "TikTok devolvió una respuesta inválida.")
+    error = result.get("error") or {}
+    if not isinstance(error, dict) or error.get("code") != "ok":
+        code = str(error.get("code", "TIKTOK_REJECTED")) if isinstance(error, dict) else "TIKTOK_REJECTED"
+        if code == "scope_not_authorized":
+            message = "La cuenta debe volver a autorizar el permiso video.publish."
+        elif code == "rate_limit_exceeded":
+            message = "TikTok limitó las solicitudes; intenta más tarde."
+        else:
+            message = "TikTok rechazó la publicación directa."
         raise ContentPostingError(code, message)
     data = result.get("data") or {}
     publish_id = data.get("publish_id") if isinstance(data, dict) else None

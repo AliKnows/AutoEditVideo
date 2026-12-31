@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import secrets
 import sqlite3
@@ -27,7 +29,8 @@ from publisher.buffer_service import BufferService, BufferServiceError, MIN_VIDE
 TIKTOK_AUTHORIZE_URL = "https://www.tiktok.com/v2/auth/authorize/"
 TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/"
 TIKTOK_REVOKE_URL = "https://open.tiktokapis.com/v2/oauth/revoke/"
-OAUTH_SCOPES = "video.upload"
+OAUTH_SCOPES = "video.upload,video.publish"
+SUPPORTED_OAUTH_SCOPES = {"video.upload", "video.publish"}
 STATE_TTL_SECONDS = 600
 TOKEN_REFRESH_MARGIN_SECONDS = 300
 STATUS_POLL_INTERVAL_SECONDS = 10
@@ -47,8 +50,31 @@ class DraftUploadRequest(BaseModel):
     description: str | None = Field(default=None, max_length=2200)
 
 
+class DirectPostRequest(BaseModel):
+    job_id: str = Field(min_length=36, max_length=36)
+    open_id: str | None = Field(default=None, min_length=1, max_length=256)
+    title: str = Field(min_length=1, max_length=2200)
+    privacy_level: str = Field(min_length=1, max_length=64)
+    disable_comment: bool = False
+    disable_duet: bool = False
+    disable_stitch: bool = False
+
+
 def _setting(name: str) -> str:
     return os.getenv(name, "").strip()
+
+
+def _oauth_scopes() -> str:
+    raw = _setting("TIKTOK_OAUTH_SCOPES") or OAUTH_SCOPES
+    scopes = list(dict.fromkeys(scope.strip() for scope in raw.split(",") if scope.strip()))
+    if not scopes or any(scope not in SUPPORTED_OAUTH_SCOPES for scope in scopes):
+        raise RuntimeError("TIKTOK_OAUTH_SCOPES solo admite video.upload y/o video.publish.")
+    return ",".join(scopes)
+
+
+def _pkce_challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 def validate_settings() -> None:
@@ -84,6 +110,7 @@ def validate_settings() -> None:
 
     if len(_setting("PUBLISHER_API_KEY")) < 32:
         raise RuntimeError("PUBLISHER_API_KEY debe tener al menos 32 caracteres.")
+    _oauth_scopes()
     store.validate_encryption_key()
 
     redirect_uri = urlsplit(_setting("TIKTOK_REDIRECT_URI"))
@@ -96,7 +123,7 @@ def validate_settings() -> None:
             raise RuntimeError("TIKTOK_REDIRECT_URI debe usar HTTPS en producción.")
         if _setting("DEBUG").lower() in {"1", "true", "yes", "on"}:
             raise RuntimeError("DEBUG debe estar desactivado en producción.")
-    editor_url = urlsplit(_setting("EDITOR_BASE_URL") or "http://host.docker.internal:8000")
+    editor_url = urlsplit(_setting("EDITOR_BASE_URL") or "http://web:8000")
     if editor_url.scheme not in {"http", "https"} or not editor_url.netloc or editor_url.username:
         raise RuntimeError("EDITOR_BASE_URL debe ser una URL HTTP(S) interna válida.")
 
@@ -105,12 +132,16 @@ def initialize_storage() -> None:
     store.initialize_storage()
 
 
-def save_oauth_state(state: str, expires_at: int) -> None:
-    store.save_oauth_state(state, expires_at)
+def save_oauth_state(state: str, expires_at: int, code_verifier: str | None = None) -> None:
+    store.save_oauth_state(state, expires_at, code_verifier)
 
 
 def consume_oauth_state(state: str) -> bool:
     return store.consume_oauth_state(state)
+
+
+def consume_oauth_state_record(state: str) -> dict[str, Any] | None:
+    return store.consume_oauth_state_record(state)
 
 
 def save_tokens(tokens: dict[str, Any]) -> None:
@@ -140,13 +171,14 @@ def _scope_set(value: Any) -> set[str]:
 async def get_valid_access_token(
     open_id: str | None = None,
     client: httpx.AsyncClient | None = None,
+    required_scope: str | None = "video.upload",
 ) -> str:
     """Devuelve un token vigente; persiste cada refresh token rotado por TikTok."""
     tokens = _load_tokens(open_id)
     if not tokens:
         raise RuntimeError("Conecta una cuenta TikTok antes de enviar publicaciones.")
-    if "video.upload" not in _scope_set(tokens.get("scope")):
-        raise RuntimeError("La cuenta debe volver a autorizar el permiso video.upload.")
+    if required_scope and required_scope not in _scope_set(tokens.get("scope")):
+        raise RuntimeError(f"La cuenta debe volver a autorizar el permiso {required_scope}.")
     expires_at = int(tokens.get("access_token_expires_at", 0))
     if expires_at > int(time.time()) + TOKEN_REFRESH_MARGIN_SECONDS:
         return str(tokens["access_token"])
@@ -192,8 +224,8 @@ async def get_valid_access_token(
             result.get("refresh_expires_in"), "refresh_expires_in"
         )
         save_tokens(result)
-        if "video.upload" not in _scope_set(result.get("scope")):
-            raise RuntimeError("La cuenta debe volver a autorizar el permiso video.upload.")
+        if required_scope and required_scope not in _scope_set(result.get("scope")):
+            raise RuntimeError(f"La cuenta debe volver a autorizar el permiso {required_scope}.")
         return str(result["access_token"])
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in {400, 401}:
@@ -219,9 +251,14 @@ def require_api_key(
 async def _poll_draft_status(job: dict[str, Any]) -> None:
     global LAST_STATUS_FETCH
     transient_failures = 0
+    mode = job.get("mode") or "draft"
+    required_scope = "video.publish" if mode == "direct" else "video.upload"
     while True:
         try:
-            access_token = await get_valid_access_token(job["open_id"])
+            if mode == "direct":
+                access_token = await get_valid_access_token(job["open_id"], required_scope=required_scope)
+            else:
+                access_token = await get_valid_access_token(job["open_id"])
             assert STATUS_FETCH_LOCK is not None
             async with STATUS_FETCH_LOCK:
                 wait_seconds = max(0.0, 2.1 - (time.monotonic() - LAST_STATUS_FETCH))
@@ -244,18 +281,25 @@ async def _poll_draft_status(job: dict[str, Any]) -> None:
                 or "expiró" in str(exc)
                 or "conectada" in str(exc)
                 or "Conecta" in str(exc)
-                or "conectada" in str(exc)
-                or "Conecta" in str(exc)
                 else "FAILED"
             )
             store.update_draft_job(job["id"], status=next_status, error=f"{code}: {exc}"[:500])
             return
         status = remote["status"]
         if status == "SEND_TO_USER_INBOX":
-            store.update_draft_job(job["id"], status="DRAFT_UPLOADED", tiktok_status=status, error=None)
+            if mode == "direct":
+                store.update_draft_job(
+                    job["id"],
+                    status="FAILED",
+                    tiktok_status=status,
+                    error="TikTok devolvió un estado de borrador para una publicación directa.",
+                )
+            else:
+                store.update_draft_job(job["id"], status="DRAFT_UPLOADED", tiktok_status=status, error=None)
             return
         if status == "PUBLISH_COMPLETE":
-            store.update_draft_job(job["id"], status="PUBLISHED_BY_USER", tiktok_status=status, error=None)
+            next_status = "PUBLISHED" if mode == "direct" else "PUBLISHED_BY_USER"
+            store.update_draft_job(job["id"], status=next_status, tiktok_status=status, error=None)
             return
         if status == "FAILED":
             reason = str(remote.get("fail_reason", "unknown"))[:100]
@@ -294,6 +338,8 @@ async def _process_draft_upload(upload_id: str) -> None:
         _schedule_status_poll(job)
         return
 
+    mode = job.get("mode") or "draft"
+    required_scope = "video.publish" if mode == "direct" else "video.upload"
     store.update_draft_job(upload_id, status="VALIDATING", attempts=int(job["attempts"]) + 1, error=None)
     temporary_path: Path | None = None
     retry_safe = True
@@ -301,9 +347,14 @@ async def _process_draft_upload(upload_id: str) -> None:
         account = store.get_account(job["open_id"])
         if not account:
             raise RuntimeError("La cuenta TikTok ya no está conectada.")
-        if "video.upload" not in _scope_set(account.get("scope")):
-            raise RuntimeError("La cuenta debe volver a autorizar el permiso video.upload.")
-        access_token = await get_valid_access_token(job["open_id"])
+        if required_scope not in _scope_set(account.get("scope")):
+            raise RuntimeError(f"La cuenta debe volver a autorizar el permiso {required_scope}.")
+        if mode == "direct":
+            access_token = await get_valid_access_token(
+                job["open_id"], required_scope="video.publish"
+            )
+        else:
+            access_token = await get_valid_access_token(job["open_id"])
         with tempfile.NamedTemporaryFile(prefix="publisher-", suffix=".mp4", delete=False) as temp:
             temporary_path = Path(temp.name)
         async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=15), follow_redirects=False) as editor_client:
@@ -315,6 +366,34 @@ async def _process_draft_upload(upload_id: str) -> None:
                 temporary_path,
             )
         video = content_posting.validate_video(temporary_path)
+        if mode == "direct":
+            async with httpx.AsyncClient(timeout=30, follow_redirects=False) as creator_client:
+                creator_info = await content_posting.query_creator_info(creator_client, access_token)
+            if job.get("privacy_level") not in creator_info["privacy_level_options"]:
+                raise content_posting.ContentPostingError(
+                    "PRIVACY_LEVEL_NOT_ALLOWED",
+                    "El nivel de privacidad ya no está disponible para esta cuenta; vuelve a consultar la información del creador.",
+                )
+            if creator_info["comment_disabled"] and not job.get("disable_comment"):
+                raise content_posting.ContentPostingError(
+                    "INTERACTION_SETTING_NOT_ALLOWED",
+                    "La cuenta no permite comentarios; marca la opción para desactivarlos.",
+                )
+            if creator_info["duet_disabled"] and not job.get("disable_duet"):
+                raise content_posting.ContentPostingError(
+                    "INTERACTION_SETTING_NOT_ALLOWED",
+                    "La cuenta no permite duetos; marca la opción para desactivarlos.",
+                )
+            if creator_info["stitch_disabled"] and not job.get("disable_stitch"):
+                raise content_posting.ContentPostingError(
+                    "INTERACTION_SETTING_NOT_ALLOWED",
+                    "La cuenta no permite stitch; marca la opción para desactivarlos.",
+                )
+            if video["duration"] > creator_info["max_video_post_duration_sec"]:
+                raise content_posting.ContentPostingError(
+                    "VIDEO_TOO_LONG_FOR_CREATOR",
+                    f"El video dura más de {creator_info['max_video_post_duration_sec']} segundos, el máximo de esta cuenta.",
+                )
         retry_safe = False
         store.update_draft_job(
             upload_id,
@@ -323,9 +402,21 @@ async def _process_draft_upload(upload_id: str) -> None:
             retry_safe=False,
         )
         async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=15), follow_redirects=False) as tiktok_client:
-            publish_id, upload_url = await content_posting.initialize_draft(
-                tiktok_client, access_token, video["size"]
-            )
+            if mode == "direct":
+                publish_id, upload_url = await content_posting.initialize_direct(
+                    tiktok_client,
+                    access_token,
+                    video["size"],
+                    title=str(job.get("title") or ""),
+                    privacy_level=str(job.get("privacy_level") or ""),
+                    disable_comment=bool(job.get("disable_comment")),
+                    disable_duet=bool(job.get("disable_duet")),
+                    disable_stitch=bool(job.get("disable_stitch")),
+                )
+            else:
+                publish_id, upload_url = await content_posting.initialize_draft(
+                    tiktok_client, access_token, video["size"]
+                )
             store.update_draft_job(upload_id, status="UPLOADING", publish_id=publish_id)
             await content_posting.transfer_file(
                 tiktok_client,
@@ -337,6 +428,12 @@ async def _process_draft_upload(upload_id: str) -> None:
         store.update_draft_job(upload_id, status="PROCESSING", tiktok_status="PROCESSING_UPLOAD")
         _schedule_status_poll(store.get_draft_job(upload_id))
     except content_posting.ContentPostingError as exc:
+        if exc.code in {
+            "PRIVACY_LEVEL_NOT_ALLOWED",
+            "INTERACTION_SETTING_NOT_ALLOWED",
+            "VIDEO_TOO_LONG_FOR_CREATOR",
+        }:
+            retry_safe = False
         status = "REQUIRES_REAUTHORIZATION" if exc.code in {"access_token_invalid", "scope_not_authorized"} else "FAILED"
         store.update_draft_job(
             upload_id,
@@ -440,14 +537,17 @@ def tiktok_connect() -> RedirectResponse:
             detail="Configura TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET y TIKTOK_REDIRECT_URI.",
         )
     state = secrets.token_urlsafe(32)
-    save_oauth_state(state, int(time.time()) + STATE_TTL_SECONDS)
+    code_verifier = secrets.token_urlsafe(64)
+    save_oauth_state(state, int(time.time()) + STATE_TTL_SECONDS, code_verifier)
     query = urlencode(
         {
             "client_key": client_key,
             "response_type": "code",
-            "scope": OAUTH_SCOPES,
+            "scope": _oauth_scopes(),
             "redirect_uri": redirect_uri,
             "state": state,
+            "code_challenge": _pkce_challenge(code_verifier),
+            "code_challenge_method": "S256",
         }
     )
     return RedirectResponse(f"{TIKTOK_AUTHORIZE_URL}?{query}", status_code=302)
@@ -459,7 +559,10 @@ async def tiktok_callback(
     state: str | None = Query(default=None),
     error: str | None = Query(default=None),
 ) -> HTMLResponse:
-    if not state or not consume_oauth_state(state):
+    if not state:
+        raise HTTPException(status_code=400, detail="El state OAuth es inválido o expiró.")
+    state_record = consume_oauth_state_record(state)
+    if not state_record:
         raise HTTPException(status_code=400, detail="El state OAuth es inválido o expiró.")
     if error:
         raise HTTPException(status_code=400, detail="TikTok canceló o rechazó la autorización.")
@@ -474,17 +577,22 @@ async def tiktok_callback(
     if not all(required):
         raise HTTPException(status_code=503, detail="La configuración OAuth de TikTok está incompleta.")
 
+    token_data = {
+        "client_key": required[0],
+        "client_secret": required[1],
+        "code": code,
+        "grant_type": "authorization_code",
+        "redirect_uri": required[2],
+    }
+    code_verifier = state_record.get("code_verifier")
+    if code_verifier:
+        token_data["code_verifier"] = str(code_verifier)
+
     async with httpx.AsyncClient(timeout=30) as client:
         try:
             response = await client.post(
                 TIKTOK_TOKEN_URL,
-                data={
-                    "client_key": required[0],
-                    "client_secret": required[1],
-                    "code": code,
-                    "grant_type": "authorization_code",
-                    "redirect_uri": required[2],
-                },
+                data=token_data,
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
             response.raise_for_status()
@@ -495,13 +603,14 @@ async def tiktok_callback(
                 detail="No se pudo completar el intercambio OAuth con TikTok.",
             ) from exc
 
+    granted_scopes = _scope_set(result.get("scope")) if isinstance(result, dict) else set()
     if (
         not isinstance(result, dict)
         or result.get("error") not in (None, "", "ok")
         or not result.get("access_token")
         or not result.get("refresh_token")
         or not result.get("open_id")
-        or "video.upload" not in _scope_set(result.get("scope"))
+        or not (SUPPORTED_OAUTH_SCOPES & granted_scopes)
     ):
         raise HTTPException(status_code=502, detail="TikTok rechazó el código de autorización.")
     now = int(time.time())
@@ -579,7 +688,7 @@ async def tiktok_disconnect(open_id: str | None = Query(default=None)) -> dict[s
     return {"connected": bool(store.list_accounts())}
 
 
-def _select_tiktok_account(open_id: str | None) -> dict[str, Any]:
+def _select_tiktok_account(open_id: str | None, required_scope: str = "video.upload") -> dict[str, Any]:
     if open_id:
         account = store.get_account(open_id)
     else:
@@ -588,10 +697,40 @@ def _select_tiktok_account(open_id: str | None) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail="Indica open_id si hay varias cuentas conectadas.")
         account = store.get_account(accounts[0]["open_id"]) if accounts else None
     if account is None:
-        raise HTTPException(status_code=409, detail="Conecta una cuenta TikTok antes de enviar un borrador.")
-    if "video.upload" not in _scope_set(account.get("scope")):
-        raise HTTPException(status_code=403, detail="La cuenta debe autorizar el permiso video.upload.")
+        raise HTTPException(status_code=409, detail="Conecta una cuenta TikTok antes de publicar.")
+    if required_scope not in _scope_set(account.get("scope")):
+        raise HTTPException(status_code=403, detail=f"La cuenta debe autorizar el permiso {required_scope}.")
     return account
+
+
+async def _creator_info_for_account(
+    open_id: str | None,
+) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    account = _select_tiktok_account(open_id, required_scope="video.publish")
+    try:
+        access_token = await get_valid_access_token(
+            account["open_id"], required_scope="video.publish"
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)[:300]) from exc
+    try:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+            info = await content_posting.query_creator_info(client, access_token)
+    except content_posting.ContentPostingError as exc:
+        if exc.code in {"RATE_LIMITED", "rate_limit_exceeded"}:
+            status_code = 429
+        elif exc.code in {"access_token_invalid", "access_token_expired", "scope_not_authorized"}:
+            status_code = 403
+        else:
+            status_code = 502
+        raise HTTPException(status_code=status_code, detail=str(exc)[:300]) from exc
+    return account, access_token, info
+
+
+@app.get("/tiktok/creator-info", tags=["tiktok"], dependencies=[Depends(require_api_key)])
+async def tiktok_creator_info(open_id: str | None = Query(default=None, max_length=256)) -> dict[str, Any]:
+    _account, _token, info = await _creator_info_for_account(open_id)
+    return info
 
 
 @app.post(
@@ -610,6 +749,11 @@ async def upload_draft(request: DraftUploadRequest) -> dict[str, Any]:
     account = _select_tiktok_account(request.open_id)
     existing = store.find_draft_job(account["open_id"], request.job_id)
     if existing:
+        if (existing.get("mode") or "draft") != "draft":
+            raise HTTPException(
+                status_code=409,
+                detail="Este video ya tiene una publicación directa registrada para esta cuenta.",
+            )
         return _public_draft_job(existing)
     try:
         draft_job, created = store.create_draft_job(
@@ -631,6 +775,81 @@ async def upload_draft(request: DraftUploadRequest) -> dict[str, Any]:
             raise HTTPException(status_code=503, detail="El worker de publicación no está disponible.")
         DRAFT_QUEUE.put_nowait(draft_job["id"])
     return _public_draft_job(draft_job)
+
+
+@app.post(
+    "/tiktok/upload-direct",
+    status_code=202,
+    tags=["tiktok"],
+    dependencies=[Depends(require_api_key)],
+)
+async def upload_direct(request: DirectPostRequest) -> dict[str, Any]:
+    try:
+        parsed = uuid.UUID(request.job_id, version=4)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="job_id debe ser un UUID v4 canónico.") from exc
+    if str(parsed) != request.job_id:
+        raise HTTPException(status_code=422, detail="job_id debe ser un UUID v4 canónico.")
+    title = request.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="El caption de la publicación no puede estar vacío.")
+    account = _select_tiktok_account(request.open_id, required_scope="video.publish")
+    existing = store.find_draft_job(account["open_id"], request.job_id)
+    if existing:
+        if (existing.get("mode") or "draft") != "direct":
+            raise HTTPException(
+                status_code=409,
+                detail="Este video ya tiene un borrador registrado para esta cuenta.",
+            )
+        return _public_draft_job(existing)
+
+    account, _token, creator_info = await _creator_info_for_account(account["open_id"])
+    if request.privacy_level not in creator_info["privacy_level_options"]:
+        raise HTTPException(
+            status_code=422,
+            detail="El nivel de privacidad elegido no está permitido por TikTok para esta cuenta.",
+        )
+    if creator_info["comment_disabled"] and not request.disable_comment:
+        raise HTTPException(status_code=422, detail="La cuenta no permite comentarios; desactívalos.")
+    if creator_info["duet_disabled"] and not request.disable_duet:
+        raise HTTPException(status_code=422, detail="La cuenta no permite duetos; desactívalos.")
+    if creator_info["stitch_disabled"] and not request.disable_stitch:
+        raise HTTPException(status_code=422, detail="La cuenta no permite stitch; desactívalo.")
+
+    try:
+        direct_job, created = store.create_draft_job(
+            str(uuid.uuid4()),
+            account["open_id"],
+            request.job_id,
+            None,
+            mode="direct",
+            title=title,
+            privacy_level=request.privacy_level,
+            disable_comment=request.disable_comment,
+            disable_duet=request.disable_duet,
+            disable_stitch=request.disable_stitch,
+        )
+    except store.DraftLimitReached as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Hay cinco publicaciones pendientes de esta cuenta en las últimas 24 horas.",
+        ) from exc
+    if (direct_job.get("mode") or "draft") != "direct":
+        raise HTTPException(
+            status_code=409,
+            detail="Este video ya tiene un borrador registrado para esta cuenta.",
+        )
+    if created:
+        if DRAFT_QUEUE is None:
+            store.update_draft_job(
+                direct_job["id"],
+                status="FAILED",
+                error="El worker de publicación no está disponible.",
+                retry_safe=True,
+            )
+            raise HTTPException(status_code=503, detail="El worker de publicación no está disponible.")
+        DRAFT_QUEUE.put_nowait(direct_job["id"])
+    return _public_draft_job(direct_job)
 
 
 @app.get("/tiktok/jobs", tags=["tiktok"], dependencies=[Depends(require_api_key)])
@@ -708,20 +927,20 @@ def _get_buffer_client() -> BufferClient:
             status_code=503,
             detail="BUFFER_API_KEY no est\u00e1 configurada en el Publisher.",
         )
-    if not org_id:
-        raise HTTPException(
-            status_code=503,
-            detail="BUFFER_ORGANIZATION_ID no est\u00e1 configurada en el Publisher.",
-        )
-    return BufferClient(api_key=api_key, organization_id=org_id, base_url=base_url)
+    return BufferClient(
+        api_key=api_key,
+        organization_id=org_id or None,
+        base_url=base_url,
+    )
 
 
 @app.get("/buffer/verify", tags=["buffer"], dependencies=[Depends(require_api_key)])
 async def buffer_verify() -> dict[str, Any]:
     """Verifica credenciales de Buffer y retorna estado de conexi\u00f3n."""
     client = _get_buffer_client()
+    service = BufferService(client)
     try:
-        return await client.verify_credentials()
+        return await service.verify_connection()
     except BufferClientError as exc:
         return {
             "connected": False,
@@ -737,8 +956,9 @@ async def buffer_verify() -> dict[str, Any]:
 async def buffer_channels() -> dict[str, Any]:
     """Lista canales disponibles en Buffer."""
     client = _get_buffer_client()
+    service = BufferService(client)
     try:
-        return await client.list_profiles()
+        return await service.list_channels()
     except BufferClientError as exc:
         return {"channels": [], "error": exc.code, "message": exc.message}
     finally:
@@ -761,18 +981,35 @@ async def buffer_create_publication(
     request: _BufferPublishRequest,
 ) -> dict[str, Any]:
     """Crea una publicaci\u00f3n en Buffer a partir de un video del generador."""
-    # Validar duraci\u00f3n: el generador ya valida 30-60s, pero se revalida ac\u00e1.
-    # La duraci\u00f3n real del video se obtendr\u00eda de ffprobe; aqu\u00ed se asume
-    # que el generador ya la verific\u00f3 antes de marcar el job como 'done'.
+    try:
+        parsed = uuid.UUID(request.local_job_id, version=4)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="El video seleccionado no es v\u00e1lido.") from exc
+    if str(parsed) != request.local_job_id:
+        raise HTTPException(status_code=422, detail="El video seleccionado no es v\u00e1lido.")
+
     client = _get_buffer_client()
     service = BufferService(client)
+    temporary_path: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(prefix="buffer-", suffix=".mp4", delete=False) as temp:
+            temporary_path = Path(temp.name)
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(300, connect=15), follow_redirects=False
+        ) as editor_client:
+            await content_posting.download_editor_video(
+                editor_client,
+                _setting("EDITOR_BASE_URL") or "http://web:8000",
+                _setting("OBSERVA1_API_KEY"),
+                request.local_job_id,
+                temporary_path,
+            )
         publication = await service.create_publication(
             channel_id=request.channel_id,
             local_job_id=request.local_job_id,
-            local_video_path=request.local_video_path,
-            video_size_bytes=request.video_size_bytes,
-            video_mime_type=request.video_mime_type,
+            local_video_path=str(temporary_path),
+            video_size_bytes=temporary_path.stat().st_size,
+            video_mime_type="video/mp4",
             text=request.text,
             method=request.method,  # type: ignore[arg-type]
             scheduled_at=request.scheduled_at,
@@ -789,6 +1026,8 @@ async def buffer_create_publication(
             "updated_at": publication.updated_at,
             "message": publication.error or "Publicaci\u00f3n creada en Buffer.",
         }
+    except content_posting.ContentPostingError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
     except BufferServiceError as exc:
         raise HTTPException(
             status_code=400,
@@ -801,6 +1040,8 @@ async def buffer_create_publication(
         ) from exc
     finally:
         await client.close()
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 @app.get("/buffer/publications", tags=["buffer"], dependencies=[Depends(require_api_key)])
@@ -863,20 +1104,32 @@ async def buffer_get_publication(publication_id: str) -> dict[str, Any]:
 
 
 def _public_draft_job(job: dict[str, Any], include_history: bool = False) -> dict[str, Any]:
+    mode = job.get("mode") or "draft"
     messages = {
         "PENDING": "Solicitud recibida.",
         "VALIDATING": "Validando el video generado.",
-        "INITIALIZING": "Iniciando la carga de borrador en TikTok.",
+        "INITIALIZING": (
+            "Iniciando la publicación directa en TikTok."
+            if mode == "direct"
+            else "Iniciando la carga de borrador en TikTok."
+        ),
         "UPLOADING": "Transfiriendo el video a TikTok.",
         "PROCESSING": "TikTok está procesando el video.",
         "DRAFT_UPLOADED": "Tu video se envió a la bandeja de entrada de TikTok. Abre TikTok, revisa el borrador y finaliza la publicación desde la aplicación.",
         "PUBLISHED_BY_USER": "TikTok confirmó que el usuario publicó el contenido.",
+        "PUBLISHED": "TikTok confirmó que el video se publicó directamente.",
         "REQUIRES_REAUTHORIZATION": "La cuenta debe volver a autorizarse en TikTok.",
     }
     result = {
         "draft_job_id": job["id"],
         "job_id": job["editor_job_id"],
+        "mode": mode,
         "description": job.get("description"),
+        "title": job.get("title"),
+        "privacy_level": job.get("privacy_level"),
+        "disable_comment": bool(job.get("disable_comment")),
+        "disable_duet": bool(job.get("disable_duet")),
+        "disable_stitch": bool(job.get("disable_stitch")),
         "open_id": job["open_id"],
         "publish_id": job.get("publish_id"),
         "status": job["status"],

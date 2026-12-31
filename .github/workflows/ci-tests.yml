@@ -16,9 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: python:3.12-slim
-    services:
-      ffmpeg:
-        image: jrottenberg/ffmpeg:7.1-ubuntu22
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,7 +35,7 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Ejecutar pruebas del generador
-        run: pytest -q
+        run: pytest -q tests
         env:
           ENVIRONMENT: test
           JOBS_DIR: /tmp/test-jobs
@@ -87,17 +84,47 @@ jobs:
           echo "OBSERVA1_API_KEY=$(openssl rand -hex 32)" >> $GITHUB_ENV
           echo "ENVIRONMENT=test" >> $GITHUB_ENV
 
+      - name: Crear configuración temporal del Publisher para CI
+        run: |
+          TOKEN_ENCRYPTION_KEY=$(python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')
+          cat > publisher/.env <<EOF
+          ENVIRONMENT=test
+          DEBUG=false
+          TIKTOK_CLIENT_KEY=ci-client-key
+          TIKTOK_CLIENT_SECRET=ci-client-secret
+          TIKTOK_REDIRECT_URI=https://ci.example/tiktok/callback
+          PUBLISHER_API_KEY=${PUBLISHER_API_KEY}
+          TOKEN_ENCRYPTION_KEY=${TOKEN_ENCRYPTION_KEY}
+          PUBLISHER_DATABASE=/data/publisher.sqlite3
+          EDITOR_BASE_URL=http://web:8000
+          OBSERVA1_API_KEY=${OBSERVA1_API_KEY}
+          BUFFER_API_KEY=${BUFFER_API_KEY}
+          BUFFER_BASE_URL=https://api.buffer.com
+          BUFFER_ORGANIZATION_ID=${BUFFER_ORGANIZATION_ID}
+          EOF
+          chmod 600 publisher/.env
+          sudo install -d -o 10001 -g 10001 -m 0700 publisher/data
+
       - name: Validar docker compose config (generador)
         run: docker compose config
 
       - name: Validar docker compose config (Publisher)
         run: docker compose -f publisher/docker-compose.yml config
 
-      - name: Construir imágenes Docker
-        run: docker compose build
+      - name: Validar docker compose config (proxy HTTPS)
+        env:
+          DOMAIN: ci.example
+        run: docker compose -f docker-compose.proxy.yml config
+
+      - name: Construir imágenes Docker (generador y Publisher)
+        run: |
+          docker compose build
+          docker compose -f publisher/docker-compose.yml build
 
       - name: Levantar servicios Docker Compose
-        run: docker compose up -d
+        run: |
+          docker compose up -d
+          docker compose -f publisher/docker-compose.yml up -d
 
       - name: Verificar red observa1_internal
         run: |

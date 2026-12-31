@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Observa1 — Creador de Videos</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%232563eb'/%3E%3Cstop offset='100%25' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23fff' font-family='system-ui,sans-serif' font-weight='800' font-size='28'%3EO1%3C/text%3E%3C/svg%3E">
   <style>
     :root {
       --bg: #f4f6f9;
@@ -617,6 +618,51 @@
     }
 
     .tiktok-grid { display: grid; gap: 12px; }
+    .tiktok-grid textarea { min-height: 72px; }
+    .tiktok-subcard {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-soft);
+    }
+    .tiktok-subcard h3 { margin: 0; font-size: 1rem; }
+    .tiktok-creator {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #fff;
+      font-size: 0.9rem;
+      overflow-wrap: anywhere;
+    }
+    .tiktok-creator img {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      object-fit: cover;
+      vertical-align: middle;
+      margin-right: 8px;
+    }
+    .tiktok-fieldset {
+      display: grid;
+      gap: 8px;
+      margin: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #fff;
+    }
+    .tiktok-fieldset legend { padding: 0 4px; font-weight: 600; font-size: 0.9rem; }
+    .tiktok-check {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 0;
+      font-weight: 500;
+      font-size: 0.88rem;
+    }
+    .tiktok-check input { margin-top: 3px; }
     .tiktok-status { min-height: 24px; color: var(--muted); font-size: 0.9rem; }
     .tiktok-history { display: grid; gap: 8px; margin-top: 12px; }
     .tiktok-history-item {
@@ -629,6 +675,36 @@
     .tiktok-history-item strong { display: block; margin-bottom: 3px; }
     .tiktok-actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .tiktok-hidden { display: none !important; }
+    .step-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #fef3c7;
+      color: #92400e;
+      font-size: 0.75rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .auth-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .auth-row input[type="password"] {
+      flex: 1;
+      min-width: 180px;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-family: inherit;
+      font-size: 0.96rem;
+      color: var(--text);
+      background: #fff;
+    }
+    .auth-row input[type="password"]:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+    .auth-status { margin: 8px 0 0; font-size: 0.88rem; color: var(--muted); }
+    .auth-status.error { color: var(--danger); }
 
     .btn-download {
       display: inline-flex;
@@ -665,6 +741,25 @@
         Convierte tus fotos en un anuncio vertical con gancho, beneficios y contacto siempre visible.
       </p>
     </header>
+
+    <section class="card tiktok-hidden" id="authCard" aria-labelledby="authTitle">
+      <div class="step-title">
+        <span class="step-label">
+          <span id="authTitle">Acceso de operador</span>
+        </span>
+        <button type="button" class="link-btn tiktok-hidden" id="logoutBtn">Cerrar sesión</button>
+      </div>
+      <div id="authLoginArea">
+        <p class="hint" style="margin:0 0 10px;">
+          El servidor tiene una clave API activa. Inicia sesión con la contraseña administrativa para crear y consultar videos.
+        </p>
+        <div class="auth-row">
+          <input id="authPassword" type="password" autocomplete="current-password" placeholder="Contraseña administrativa">
+          <button type="button" class="btn-secondary" id="loginBtn">Iniciar sesión</button>
+        </div>
+      </div>
+      <p class="auth-status" id="authStatus" role="status" aria-live="polite"></p>
+    </section>
 
     <form id="videoForm" novalidate>
       <!-- Paso 1: Cargar imágenes o videos -->
@@ -818,12 +913,59 @@
       </div>
     </section>
 
+    <section class="card" id="tiktokCard" aria-labelledby="tiktokTitle">
+      <div class="step-title">
+        <span class="step-label"><span class="step-num">3</span><span id="tiktokTitle">Publicar en TikTok</span></span>
+      </div>
+      <p class="hint">Usa la API oficial de TikTok (Content Posting API). Puedes enviar el video como borrador a tu bandeja de entrada o publicarlo directamente con las opciones que elijas.</p>
+      <p class="tiktok-status" id="tiktokStatus" role="status" aria-live="polite">Comprobando conexión con TikTok…</p>
+      <div id="tiktokWorkspace" class="tiktok-grid tiktok-hidden">
+        <div class="tiktok-actions">
+          <button type="button" id="tiktokConnectButton" class="btn-secondary">Conectar o reautorizar TikTok</button>
+          <button type="button" id="tiktokRefreshButton" class="btn-secondary">Actualizar estado</button>
+        </div>
+        <label for="tiktokAccountSelect">Cuenta TikTok autorizada</label>
+        <select id="tiktokAccountSelect"></select>
+        <label for="tiktokVideoSelect">Video terminado</label>
+        <select id="tiktokVideoSelect"></select>
+
+        <div class="tiktok-subcard" aria-labelledby="tiktokDraftTitle">
+          <h3 id="tiktokDraftTitle">Borrador en TikTok Inbox</h3>
+          <p class="hint">El video llega a la bandeja de entrada de TikTok. Tú lo revisas y finalizas la publicación desde la aplicación.</p>
+          <label for="tiktokDescription">Texto de apoyo opcional</label>
+          <textarea id="tiktokDescription" rows="2" maxlength="2200" placeholder="Texto para recordar al terminar el borrador"></textarea>
+          <div class="tiktok-actions"><button type="button" id="tiktokUploadButton" class="btn-secondary" disabled>Enviar a TikTok como borrador</button></div>
+        </div>
+
+        <div class="tiktok-subcard" aria-labelledby="tiktokDirectTitleHeading">
+          <h3 id="tiktokDirectTitleHeading">Publicación directa</h3>
+          <p class="hint">Se publica sin abrir TikTok. Requiere el permiso video.publish aprobado; hasta superar la auditoría de TikTok puede quedar limitada a visibilidad privada.</p>
+          <div id="tiktokDirectCreator" class="tiktok-creator">Selecciona una cuenta TikTok para consultar sus opciones de publicación.</div>
+          <label for="tiktokDirectTitle">Caption de la publicación</label>
+          <textarea id="tiktokDirectTitle" rows="2" maxlength="2200" placeholder="Escribe el texto que acompañará al video"></textarea>
+          <label for="tiktokDirectPrivacy">Nivel de privacidad</label>
+          <select id="tiktokDirectPrivacy"></select>
+          <fieldset class="tiktok-fieldset">
+            <legend>Interacciones permitidas</legend>
+            <label class="tiktok-check"><input type="checkbox" id="tiktokDirectComments" checked> Permitir comentarios</label>
+            <label class="tiktok-check"><input type="checkbox" id="tiktokDirectDuet" checked> Permitir duetos</label>
+            <label class="tiktok-check"><input type="checkbox" id="tiktokDirectStitch" checked> Permitir stitch</label>
+          </fieldset>
+          <label class="tiktok-check"><input type="checkbox" id="tiktokDirectConsent"> Confirmo que quiero publicar este video directamente en la cuenta de TikTok seleccionada con estos ajustes.</label>
+          <div class="tiktok-actions"><button type="button" id="tiktokDirectUploadButton" class="btn-secondary" disabled>Publicar directamente en TikTok</button></div>
+          <p class="tiktok-status" id="tiktokDirectStatus" role="status" aria-live="polite"></p>
+        </div>
+
+        <div><strong>Historial de envíos</strong><div id="tiktokHistory" class="tiktok-history"></div></div>
+      </div>
+    </section>
+
     <section class="card" id="bufferCard" aria-labelledby="bufferTitle">
       <div class="step-title">
-        <span class="step-label"><span class="step-num">3</span><span id="bufferTitle">Enviar a TikTok vía Buffer</span></span>
+        <span class="step-label"><span class="step-num">4</span><span id="bufferTitle">Enviar a TikTok vía Buffer</span><span class="step-badge">En espera</span></span>
       </div>
-      <p class="hint">El video se publica en tu canal de TikTok conectado a Buffer. Revisa el estado y el historial desde este panel.</p>
-      <p class="tiktok-status" id="bufferStatus" role="status" aria-live="polite">Comprobando configuración de Buffer…</p>
+      <p class="hint">Apartado en espera mientras se validan las credenciales de Buffer. Mientras tanto, usa el envío directo como borrador de arriba.</p>
+      <p class="tiktok-status" id="bufferStatus" role="status" aria-live="polite">Buffer en espera: pendiente de credenciales válidas.</p>
       <div id="bufferWorkspace" class="tiktok-grid tiktok-hidden">
         <div class="tiktok-actions">
           <button type="button" id="bufferVerifyButton" class="btn-secondary">Verificar conexión con Buffer</button>
@@ -877,6 +1019,24 @@
       const resultMeta = document.getElementById("resultMeta");
       const downloadLink = document.getElementById("downloadLink");
       const resetBtn = document.getElementById("resetBtn");
+      const tiktokStatus = document.getElementById("tiktokStatus");
+      const tiktokWorkspace = document.getElementById("tiktokWorkspace");
+      const tiktokConnectButton = document.getElementById("tiktokConnectButton");
+      const tiktokRefreshButton = document.getElementById("tiktokRefreshButton");
+      const tiktokAccountSelect = document.getElementById("tiktokAccountSelect");
+      const tiktokVideoSelect = document.getElementById("tiktokVideoSelect");
+      const tiktokDescription = document.getElementById("tiktokDescription");
+      const tiktokUploadButton = document.getElementById("tiktokUploadButton");
+      const tiktokDirectCreator = document.getElementById("tiktokDirectCreator");
+      const tiktokDirectTitle = document.getElementById("tiktokDirectTitle");
+      const tiktokDirectPrivacy = document.getElementById("tiktokDirectPrivacy");
+      const tiktokDirectComments = document.getElementById("tiktokDirectComments");
+      const tiktokDirectDuet = document.getElementById("tiktokDirectDuet");
+      const tiktokDirectStitch = document.getElementById("tiktokDirectStitch");
+      const tiktokDirectConsent = document.getElementById("tiktokDirectConsent");
+      const tiktokDirectUploadButton = document.getElementById("tiktokDirectUploadButton");
+      const tiktokDirectStatus = document.getElementById("tiktokDirectStatus");
+      const tiktokHistory = document.getElementById("tiktokHistory");
       const bufferStatus = document.getElementById("bufferStatus");
       const bufferWorkspace = document.getElementById("bufferWorkspace");
       const bufferVerifyButton = document.getElementById("bufferVerifyButton");
@@ -887,15 +1047,32 @@
       const bufferMethod = document.getElementById("bufferMethod");
       const bufferPublishButton = document.getElementById("bufferPublishButton");
       const bufferHistory = document.getElementById("bufferHistory");
+      const authCard = document.getElementById("authCard");
+      const authLoginArea = document.getElementById("authLoginArea");
+      const authPassword = document.getElementById("authPassword");
+      const loginBtn = document.getElementById("loginBtn");
+      const logoutBtn = document.getElementById("logoutBtn");
+      const authStatus = document.getElementById("authStatus");
 
       const ALLOWED_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov"]);
+      let authRequired = false;
+      let authAuthenticated = false;
+      let authSessionConfigured = false;
       let maxFiles = 20;
       let maxFileMb = 100;
       let selectedItems = []; // { file: File, url: string, kind: "image"|"video" }
       let pollTimer = null;
+      let selectedTikTokVideo = null;
+      let draftPollTimer = null;
+      let currentDrafts = [];
+      let creatorInfo = null;
+      let creatorInfoOpenId = "";
+      let creatorInfoAttemptedOpenId = "";
+      let creatorInfoLoading = false;
       let selectedBufferVideo = null;
       let pollPublicationTimer = null;
       let currentPublications = [];
+      const BUFFER_ON_HOLD = true;
       const marketingPhraseStorageKey = "observa1-marketing-phrases-v1";
       let defaultMarketingPhrases = [];
       let marketingPhraseLibrary = [];
@@ -988,11 +1165,95 @@
         renderMarketingChoices(marketingPhraseLibrary);
       });
 
+      function updateAuthUi(message, isError) {
+        if (!authRequired && !authSessionConfigured) {
+          authCard.classList.add("tiktok-hidden");
+          return;
+        }
+        authCard.classList.remove("tiktok-hidden");
+        if (authAuthenticated) {
+          authLoginArea.classList.add("tiktok-hidden");
+          logoutBtn.classList.remove("tiktok-hidden");
+          authStatus.textContent = message || "Sesión activa.";
+          authStatus.classList.remove("error");
+        } else {
+          authLoginArea.classList.remove("tiktok-hidden");
+          logoutBtn.classList.add("tiktok-hidden");
+          if (!authSessionConfigured) {
+            authStatus.textContent =
+              message ||
+              "Configura PUBLISHER_UI_PASSWORD y PUBLISHER_UI_SESSION_SECRET en el servidor, o deja OBSERVA1_API_KEY vacía en desarrollo.";
+            authStatus.classList.add("error");
+          } else {
+            authStatus.textContent = message || "";
+            authStatus.classList.toggle("error", Boolean(isError));
+          }
+        }
+      }
+
+      async function checkAuthSession() {
+        try {
+          const resp = await fetch("/api/tiktok/session");
+          const data = resp.ok ? await resp.json() : null;
+          if (!data) return;
+          authSessionConfigured = Boolean(data.configured);
+          authAuthenticated = Boolean(data.authenticated);
+          updateAuthUi();
+        } catch (_) {}
+      }
+
+      async function submitLogin() {
+        const password = authPassword.value;
+        if (!password) {
+          updateAuthUi("Ingresa la contraseña administrativa.", true);
+          authPassword.focus();
+          return;
+        }
+        loginBtn.disabled = true;
+        try {
+          const resp = await fetch("/api/tiktok/session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password }),
+          });
+          const data = await readApiResponse(resp);
+          authSessionConfigured = Boolean(data.configured);
+          authAuthenticated = Boolean(data.authenticated);
+          authPassword.value = "";
+          clearError();
+          updateAuthUi("Sesión iniciada. Ya puedes crear videos y enviar borradores a TikTok.", false);
+          initializeTikTokPanel();
+        } catch (err) {
+          updateAuthUi(err.message || "No se pudo iniciar sesión.", true);
+        } finally {
+          loginBtn.disabled = false;
+        }
+      }
+
+      loginBtn.addEventListener("click", submitLogin);
+      authPassword.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          submitLogin();
+        }
+      });
+
+      logoutBtn.addEventListener("click", async () => {
+        try {
+          await fetch("/api/tiktok/session", { method: "DELETE" });
+        } catch (_) {}
+        authAuthenticated = false;
+        updateAuthUi("Sesión cerrada.", false);
+        initializeTikTokPanel();
+      });
+
       // Cargar configuración desde el servidor
       fetch("/api/v1/config")
         .then((r) => (r.ok ? r.json() : null))
         .then((cfg) => {
           if (!cfg) return;
+          authRequired = Boolean(cfg.auth_required);
+          checkAuthSession();
           maxFiles = cfg.max_files || 20;
           maxFileMb = cfg.max_file_mb || 100;
           if (Array.isArray(cfg.marketing_phrases)) {
@@ -1024,6 +1285,11 @@
           // Keep the original body so server and proxy errors remain visible.
         }
         if (!response.ok) {
+          if (response.status === 401 && (authRequired || authSessionConfigured)) {
+            authAuthenticated = false;
+            updateAuthUi("Tu sesión no es válida o expiró. Inicia sesión para continuar.", true);
+            showTikTokWorkspace(false);
+          }
           const detail =
             (data && typeof data.detail === "string" && data.detail) ||
             body.trim() ||
@@ -1249,6 +1515,468 @@
         return mb >= 1 ? mb.toFixed(1) + " MB" : Math.round(bytes / 1024) + " KB";
       }
 
+      async function tiktokRequest(path, options) {
+        const response = await fetch(path, options || {});
+        const body = await response.text();
+        let data = null;
+        try { data = body ? JSON.parse(body) : null; } catch (_) {}
+        if (!response.ok) {
+          if (response.status === 401 && authSessionConfigured) {
+            authAuthenticated = false;
+            updateAuthUi("Tu sesión no es válida o expiró. Inicia sesión para continuar.", true);
+            showTikTokWorkspace(false);
+          }
+          const detail = (data && typeof data.detail === "string" && data.detail) || `HTTP ${response.status}`;
+          throw new Error(detail);
+        }
+        return data || {};
+      }
+
+      function showTikTokWorkspace(authenticated) {
+        tiktokWorkspace.classList.toggle("tiktok-hidden", !authenticated);
+      }
+
+      const PRIVACY_LABELS = {
+        PUBLIC_TO_EVERYONE: "Público (todos)",
+        MUTUAL_FOLLOW_FRIENDS: "Amigos que te siguen mutuamente",
+        FOLLOWER_OF_CREATOR: "Seguidores",
+        SELF_ONLY: "Solo yo (privado)",
+      };
+
+      function existingPublishForSelection() {
+        if (!selectedTikTokVideo || !tiktokAccountSelect.value) return null;
+        return currentDrafts.find((draft) =>
+          draft.job_id === selectedTikTokVideo.job_id && draft.open_id === tiktokAccountSelect.value
+        ) || null;
+      }
+
+      function updateTikTokUploadButton() {
+        const existing = existingPublishForSelection();
+        const hasSelection = Boolean(selectedTikTokVideo && tiktokAccountSelect.value);
+        tiktokUploadButton.disabled = !hasSelection || Boolean(existing);
+        tiktokUploadButton.textContent = existing
+          ? "Este video ya tiene un envío registrado"
+          : "Enviar a TikTok como borrador";
+
+        const directReady = Boolean(
+          hasSelection &&
+          !existing &&
+          creatorInfo &&
+          creatorInfoOpenId === tiktokAccountSelect.value &&
+          tiktokDirectTitle.value.trim() &&
+          tiktokDirectPrivacy.value &&
+          tiktokDirectConsent.checked
+        );
+        tiktokDirectUploadButton.disabled = !directReady;
+        tiktokDirectUploadButton.textContent = existing
+          ? "Este video ya tiene un envío registrado"
+          : "Publicar directamente en TikTok";
+      }
+
+      function renderTikTokAccounts(accounts) {
+        const previous = tiktokAccountSelect.value;
+        tiktokAccountSelect.textContent = "";
+        accounts.forEach((account, index) => {
+          const option = document.createElement("option");
+          option.value = account.open_id;
+          const suffix = String(account.open_id || "").slice(-8);
+          option.textContent = `Cuenta TikTok ${index + 1}${suffix ? " · " + suffix : ""}`;
+          tiktokAccountSelect.appendChild(option);
+        });
+        if (accounts.some((account) => account.open_id === previous)) tiktokAccountSelect.value = previous;
+        if (!accounts.length) {
+          const option = document.createElement("option");
+          option.value = "";
+          option.textContent = "Conecta una cuenta para continuar";
+          tiktokAccountSelect.appendChild(option);
+        }
+        updateTikTokUploadButton();
+      }
+
+      function renderTikTokVideos(videos, preferredJobId) {
+        const previous = preferredJobId || tiktokVideoSelect.value;
+        tiktokVideoSelect.textContent = "";
+        videos.forEach((video) => {
+          const option = document.createElement("option");
+          option.value = video.job_id;
+          const title = String(video.title || "Video inmobiliario");
+          const location = video.location ? " · " + String(video.location) : "";
+          option.textContent = `${title}${location} · ${video.job_id.slice(0, 8)}`;
+          tiktokVideoSelect.appendChild(option);
+        });
+        selectedTikTokVideo = videos.find((video) => video.job_id === previous) || videos[0] || null;
+        if (!selectedTikTokVideo) {
+          const option = document.createElement("option");
+          option.value = "";
+          option.textContent = "Todavía no hay videos terminados";
+          tiktokVideoSelect.appendChild(option);
+        } else {
+          tiktokVideoSelect.value = selectedTikTokVideo.job_id;
+          resultVideo.src = selectedTikTokVideo.video_url;
+          downloadLink.href = selectedTikTokVideo.video_url + "?download=1";
+          const size = formatSize(selectedTikTokVideo.video_size_bytes);
+          resultMeta.textContent = size ? "Video listo · 9:16 MP4 · " + size : "Video listo · 9:16 MP4";
+          resultCard.classList.add("visible");
+        }
+        updateTikTokUploadButton();
+      }
+
+      function renderCreatorInfoMessage(message) {
+        tiktokDirectCreator.textContent = message;
+        tiktokDirectPrivacy.textContent = "";
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "No disponible";
+        tiktokDirectPrivacy.appendChild(option);
+        tiktokDirectPrivacy.disabled = true;
+        [tiktokDirectComments, tiktokDirectDuet, tiktokDirectStitch].forEach((checkbox) => {
+          checkbox.disabled = true;
+        });
+        updateTikTokUploadButton();
+      }
+
+      function renderCreatorInfo(errorMessage) {
+        if (!creatorInfo) {
+          renderCreatorInfoMessage(
+            errorMessage
+              ? "No se pudo consultar la cuenta: " + errorMessage
+              : "Selecciona una cuenta TikTok para consultar sus opciones de publicación."
+          );
+          return;
+        }
+        const info = creatorInfo;
+        tiktokDirectCreator.textContent = "";
+        const accountLine = document.createElement("div");
+        const avatar = String(info.creator_avatar_url || "");
+        if (avatar.startsWith("https://")) {
+          const img = document.createElement("img");
+          img.src = avatar;
+          img.alt = "";
+          img.referrerPolicy = "no-referrer";
+          accountLine.appendChild(img);
+        }
+        const name = document.createElement("strong");
+        name.textContent = info.creator_nickname || info.creator_username || "Cuenta TikTok";
+        accountLine.appendChild(name);
+        const username = info.creator_username ? " @" + info.creator_username : "";
+        const accountId = String(tiktokAccountSelect.value || "").slice(-8);
+        accountLine.appendChild(document.createTextNode(
+          `${username}${accountId ? " · " + accountId : ""}`
+        ));
+        const limit = document.createElement("div");
+        limit.className = "hint";
+        limit.textContent = `Duración máxima permitida por TikTok para esta cuenta: ${info.max_video_post_duration_sec} s.`;
+        tiktokDirectCreator.append(accountLine, limit);
+
+        const previous = tiktokDirectPrivacy.value;
+        tiktokDirectPrivacy.textContent = "";
+        const options = Array.isArray(info.privacy_level_options) ? info.privacy_level_options : [];
+        options.forEach((level) => {
+          const option = document.createElement("option");
+          option.value = level;
+          option.textContent = PRIVACY_LABELS[level] || level;
+          tiktokDirectPrivacy.appendChild(option);
+        });
+        let desired = options.includes(previous) ? previous
+          : (options.includes("SELF_ONLY") ? "SELF_ONLY" : options[0] || "");
+        tiktokDirectPrivacy.value = desired;
+        tiktokDirectPrivacy.disabled = !options.length;
+
+        tiktokDirectComments.disabled = Boolean(info.comment_disabled);
+        tiktokDirectComments.checked = !info.comment_disabled;
+        tiktokDirectDuet.disabled = Boolean(info.duet_disabled);
+        tiktokDirectDuet.checked = !info.duet_disabled;
+        tiktokDirectStitch.disabled = Boolean(info.stitch_disabled);
+        tiktokDirectStitch.checked = !info.stitch_disabled;
+        updateTikTokUploadButton();
+      }
+
+      async function loadCreatorInfo() {
+        const openId = tiktokAccountSelect.value;
+        creatorInfo = null;
+        creatorInfoOpenId = "";
+        tiktokDirectPrivacy.textContent = "";
+        if (!openId) {
+          creatorInfoAttemptedOpenId = "";
+          creatorInfoLoading = false;
+          renderCreatorInfoMessage("Selecciona una cuenta TikTok para consultar sus opciones de publicación.");
+          return;
+        }
+        creatorInfoLoading = true;
+        creatorInfoAttemptedOpenId = openId;
+        tiktokDirectStatus.textContent = "Consultando información de la cuenta TikTok…";
+        renderCreatorInfoMessage("Consultando la cuenta TikTok…");
+        try {
+          const info = await tiktokRequest("/api/tiktok/creator-info?open_id=" + encodeURIComponent(openId));
+          if (openId !== tiktokAccountSelect.value) return;
+          creatorInfo = info;
+          creatorInfoOpenId = openId;
+          tiktokDirectStatus.textContent = "";
+          renderCreatorInfo();
+        } catch (err) {
+          if (openId !== tiktokAccountSelect.value) return;
+          tiktokDirectStatus.textContent = "";
+          renderCreatorInfo(err.message);
+        } finally {
+          if (openId === tiktokAccountSelect.value) creatorInfoLoading = false;
+          updateTikTokUploadButton();
+        }
+      }
+
+      function renderDraftHistory(uploads) {
+        currentDrafts = uploads;
+        tiktokHistory.textContent = "";
+        if (!uploads.length) {
+          tiktokHistory.textContent = "Aún no hay envíos.";
+          updateTikTokUploadButton();
+          return;
+        }
+        uploads.forEach((upload) => {
+          const item = document.createElement("div");
+          item.className = "tiktok-history-item";
+          const title = document.createElement("strong");
+          const modeLabel = upload.mode === "direct" ? "Publicación directa" : "Borrador";
+          title.textContent = `${modeLabel} · ${upload.status || "Estado no disponible"}`;
+          const detail = document.createElement("span");
+          detail.textContent = upload.message || `Video ${String(upload.job_id || "").slice(0, 8)}`;
+          item.append(title, detail);
+          if (upload.retryable) {
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "btn-secondary";
+            retry.textContent = "Reintentar carga";
+            retry.addEventListener("click", async () => {
+              retry.disabled = true;
+              try {
+                const result = await tiktokRequest(
+                  "/api/tiktok/drafts/" + encodeURIComponent(upload.draft_job_id) + "/retry",
+                  { method: "POST" }
+                );
+                tiktokStatus.textContent = result.message || "Reintento seguro iniciado.";
+                await pollDraft(result.draft_job_id);
+              } catch (err) {
+                tiktokStatus.textContent = "No se pudo reintentar: " + err.message;
+                retry.disabled = false;
+              }
+            });
+            item.appendChild(retry);
+          }
+          tiktokHistory.appendChild(item);
+        });
+        updateTikTokUploadButton();
+      }
+
+      async function refreshTikTokDashboard(preferredJobId, keepStatus, forceCreatorInfo) {
+        const [status, videos] = await Promise.all([
+          tiktokRequest("/api/tiktok/status"),
+          tiktokRequest("/api/tiktok/videos"),
+        ]);
+        const accounts = Array.isArray(status.accounts) ? status.accounts : [];
+        renderTikTokAccounts(accounts);
+        renderTikTokVideos(Array.isArray(videos.videos) ? videos.videos : [], preferredJobId);
+        renderDraftHistory(Array.isArray(status.uploads) ? status.uploads : []);
+        if (!keepStatus) {
+          tiktokStatus.textContent = accounts.length
+            ? `${accounts.length} cuenta${accounts.length === 1 ? "" : "s"} TikTok conectada${accounts.length === 1 ? "" : "s"}.`
+            : "No hay cuentas conectadas. Pulsa “Conectar o reautorizar TikTok” para autorizar una.";
+        }
+        if (!accounts.length) {
+          creatorInfo = null;
+          creatorInfoOpenId = "";
+          creatorInfoAttemptedOpenId = "";
+          renderCreatorInfoMessage("Selecciona una cuenta TikTok para consultar sus opciones de publicación.");
+        } else if (forceCreatorInfo || creatorInfoAttemptedOpenId !== tiktokAccountSelect.value) {
+          await loadCreatorInfo();
+        }
+      }
+
+      async function initializeTikTokPanel(preferredJobId) {
+        try {
+          const state = await tiktokRequest("/api/tiktok/session");
+          authSessionConfigured = Boolean(state.configured);
+          authAuthenticated = Boolean(state.authenticated);
+          if (!authRequired && authSessionConfigured) updateAuthUi();
+          if (!state.configured) {
+            showTikTokWorkspace(false);
+            tiktokStatus.textContent = "El acceso administrativo del Publisher aún no está configurado en el servidor.";
+            return;
+          }
+          if (!state.publisher_configured) {
+            showTikTokWorkspace(false);
+            tiktokStatus.textContent = "La conexión interna del Publisher aún no está configurada en el servidor.";
+            return;
+          }
+          if (!state.authenticated) {
+            showTikTokWorkspace(false);
+            tiktokStatus.textContent = "Inicia sesión en «Acceso de operador» para conectar TikTok y publicar videos.";
+            return;
+          }
+          showTikTokWorkspace(true);
+          await refreshTikTokDashboard(preferredJobId);
+        } catch (err) {
+          showTikTokWorkspace(false);
+          tiktokStatus.textContent = "No se pudo consultar el estado del Publisher: " + err.message;
+        }
+      }
+
+      tiktokConnectButton.addEventListener("click", () => {
+        const popup = window.open("/api/tiktok/connect", "tiktok_oauth", "popup,width=520,height=720");
+        if (!popup) {
+          tiktokStatus.textContent = "El navegador bloqueó la ventana. Permite ventanas emergentes y vuelve a intentarlo.";
+          return;
+        }
+        tiktokStatus.textContent = "Completa la autorización de TikTok en la ventana abierta. Este panel se actualizará al terminar.";
+        let checks = 0;
+        const timer = setInterval(async () => {
+          checks += 1;
+          try {
+            await refreshTikTokDashboard(undefined, true);
+            if (popup.closed || checks >= 60) clearInterval(timer);
+          } catch (_) {
+            if (popup.closed || checks >= 60) clearInterval(timer);
+          }
+        }, 3000);
+      });
+
+      tiktokRefreshButton.addEventListener("click", () => {
+        refreshTikTokDashboard(undefined, false, true).catch((err) => {
+          tiktokStatus.textContent = err.message;
+        });
+      });
+
+      tiktokVideoSelect.addEventListener("change", async () => {
+        try {
+          const videos = await tiktokRequest("/api/tiktok/videos");
+          selectedTikTokVideo = (videos.videos || []).find((video) => video.job_id === tiktokVideoSelect.value) || null;
+          if (selectedTikTokVideo) {
+            resultVideo.src = selectedTikTokVideo.video_url;
+            downloadLink.href = selectedTikTokVideo.video_url + "?download=1";
+            resultCard.classList.add("visible");
+          }
+          updateTikTokUploadButton();
+        } catch (err) {
+          tiktokStatus.textContent = err.message;
+        }
+      });
+
+      tiktokAccountSelect.addEventListener("change", () => {
+        creatorInfo = null;
+        creatorInfoOpenId = "";
+        creatorInfoAttemptedOpenId = "";
+        tiktokDirectConsent.checked = false;
+        tiktokDirectStatus.textContent = "";
+        updateTikTokUploadButton();
+        loadCreatorInfo();
+      });
+
+      tiktokDirectTitle.addEventListener("input", updateTikTokUploadButton);
+      tiktokDirectPrivacy.addEventListener("change", updateTikTokUploadButton);
+      tiktokDirectConsent.addEventListener("change", updateTikTokUploadButton);
+
+      async function pollDraft(draftJobId) {
+        if (draftPollTimer) clearInterval(draftPollTimer);
+        let finished = false;
+        const check = async () => {
+          let draft = null;
+          try {
+            draft = await tiktokRequest("/api/tiktok/drafts/" + encodeURIComponent(draftJobId));
+            const terminal = [
+              "DRAFT_UPLOADED",
+              "PUBLISHED_BY_USER",
+              "PUBLISHED",
+              "FAILED",
+              "REQUIRES_REAUTHORIZATION",
+            ];
+            finished = terminal.includes(draft.status);
+            await refreshTikTokDashboard(selectedTikTokVideo && selectedTikTokVideo.job_id, true);
+            if (draft.status === "DRAFT_UPLOADED") {
+              tiktokStatus.textContent = "Tu video se ha enviado a la bandeja de entrada de TikTok. Abre TikTok, revisa el borrador y finaliza la publicación desde la aplicación.";
+            } else {
+              tiktokStatus.textContent = draft.message || draft.status;
+            }
+            if (draft.mode === "direct") {
+              tiktokDirectStatus.textContent = draft.message || draft.status;
+            }
+            if (finished && draftPollTimer) {
+              clearInterval(draftPollTimer);
+              draftPollTimer = null;
+            }
+          } catch (err) {
+            if (draftPollTimer) clearInterval(draftPollTimer);
+            draftPollTimer = null;
+            finished = true;
+            tiktokStatus.textContent = "No se pudo consultar el envío: " + err.message;
+            if (draft && draft.mode === "direct") {
+              tiktokDirectStatus.textContent = "No se pudo consultar el envío: " + err.message;
+            }
+          }
+        };
+        await check();
+        if (!finished) draftPollTimer = setInterval(check, 4000);
+      }
+
+      tiktokUploadButton.addEventListener("click", async () => {
+        if (!selectedTikTokVideo || !tiktokAccountSelect.value) return;
+        const approved = window.confirm("¿Enviar este video a la cuenta TikTok seleccionada como borrador? No se publicará automáticamente.");
+        if (!approved) return;
+        tiktokUploadButton.disabled = true;
+        tiktokStatus.textContent = "Solicitando el envío del video a TikTok…";
+        try {
+          const draft = await tiktokRequest("/api/tiktok/drafts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              job_id: selectedTikTokVideo.job_id,
+              open_id: tiktokAccountSelect.value,
+              description: tiktokDescription.value.trim() || null,
+            }),
+          });
+          tiktokStatus.textContent = draft.message || "Subida iniciada.";
+          await pollDraft(draft.draft_job_id);
+        } catch (err) {
+          tiktokStatus.textContent = "No se pudo enviar el borrador: " + err.message;
+          updateTikTokUploadButton();
+        }
+      });
+
+      tiktokDirectUploadButton.addEventListener("click", async () => {
+        if (tiktokDirectUploadButton.disabled) return;
+        if (!selectedTikTokVideo || !tiktokAccountSelect.value || !creatorInfo) return;
+        if (creatorInfoOpenId !== tiktokAccountSelect.value) return;
+        const title = tiktokDirectTitle.value.trim();
+        if (!title || !tiktokDirectPrivacy.value || !tiktokDirectConsent.checked) return;
+        const privacyLabel = PRIVACY_LABELS[tiktokDirectPrivacy.value] || tiktokDirectPrivacy.value;
+        const approved = window.confirm(
+          `¿Publicar este video directamente en TikTok con privacidad “${privacyLabel}”? Se publicará sin abrir la aplicación.`
+        );
+        if (!approved) return;
+        tiktokDirectUploadButton.disabled = true;
+        tiktokDirectStatus.textContent = "Solicitando la publicación directa en TikTok…";
+        try {
+          const result = await tiktokRequest("/api/tiktok/direct", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              job_id: selectedTikTokVideo.job_id,
+              open_id: tiktokAccountSelect.value,
+              title,
+              privacy_level: tiktokDirectPrivacy.value,
+              disable_comment: Boolean(creatorInfo.comment_disabled) || !tiktokDirectComments.checked,
+              disable_duet: Boolean(creatorInfo.duet_disabled) || !tiktokDirectDuet.checked,
+              disable_stitch: Boolean(creatorInfo.stitch_disabled) || !tiktokDirectStitch.checked,
+            }),
+          });
+          tiktokDirectConsent.checked = false;
+          tiktokDirectStatus.textContent = result.message || "Publicación directa iniciada.";
+          tiktokStatus.textContent = result.message || "Publicación directa iniciada.";
+          await pollDraft(result.draft_job_id);
+        } catch (err) {
+          tiktokDirectStatus.textContent = "No se pudo publicar directamente: " + err.message;
+          tiktokStatus.textContent = "No se pudo publicar directamente: " + err.message;
+          updateTikTokUploadButton();
+        }
+      });
+
       async function bufferRequest(path, options) {
         const response = await fetch(path, options || {});
         const body = await response.text();
@@ -1336,10 +2064,11 @@
 
       async function refreshBufferDashboard(preferredJobId) {
         try {
-          const [status, channels, videos] = await Promise.all([
+          const [status, channels, videos, publications] = await Promise.all([
             bufferRequest("/api/buffer/status"),
             bufferRequest("/api/buffer/channels"),
             bufferRequest("/api/buffer/videos"),
+            bufferRequest("/api/buffer/publications").catch(() => []),
           ]);
           renderBufferChannels(Array.isArray(channels) ? channels : []);
           renderCompletedVideos(
@@ -1347,28 +2076,43 @@
             preferredJobId,
           );
           renderBufferHistory(
-            Array.isArray(status.publications) ? status.publications : [],
+            Array.isArray(publications) ? publications : [],
           );
           if (status.connected) {
             bufferStatus.textContent = "Conectado a Buffer.";
           } else {
+            const detail = [status.error, status.message].filter(Boolean).join(": ");
             bufferStatus.textContent =
-              "Buffer no está conectado. " + (status.error || "Verifica la configuración.");
+              "Buffer no está conectado. " + (detail || "Verifica la configuración.");
           }
         } catch (err) {
           bufferStatus.textContent = "No se pudo consultar Buffer: " + err.message;
         }
       }
 
-      async function initializeBufferPanel() {
+      async function initializeBufferPanel(preferredJobId) {
+        if (BUFFER_ON_HOLD) {
+          showBufferWorkspace(false);
+          bufferStatus.textContent =
+            "Buffer en espera: pendiente de credenciales válidas de Buffer. Usa el envío directo como borrador.";
+          return;
+        }
         try {
           const status = await bufferRequest("/api/buffer/status");
-          showBufferWorkspace(status.configured);
+          showBufferWorkspace(Boolean(status.configured));
           if (!status.configured) {
-            bufferStatus.textContent = "Buffer no está configurado en el servidor.";
+            bufferStatus.textContent =
+              status.message || "Buffer no está configurado en el servidor.";
             return;
           }
-          await refreshBufferDashboard();
+          if (!status.connected) {
+            const detail = [status.error, status.message].filter(Boolean).join(": ");
+            bufferStatus.textContent =
+              "Buffer no está conectado. " +
+              (detail || "Verifica la configuración del Publisher.");
+            return;
+          }
+          await refreshBufferDashboard(preferredJobId);
         } catch (err) {
           bufferStatus.textContent = "No se pudo inicializar el panel de Buffer: " + err.message;
         }
@@ -1380,10 +2124,12 @@
           const status = await bufferRequest("/api/buffer/status");
           if (status.connected) {
             bufferStatus.textContent = "Conexión con Buffer verificada correctamente.";
+            await refreshBufferDashboard();
           } else {
-            bufferStatus.textContent = "Buffer no está conectado: " + (status.error || "Desconocido.");
+            const detail = [status.error, status.message].filter(Boolean).join(": ");
+            bufferStatus.textContent =
+              "Buffer no está conectado: " + (detail || "Desconocido.");
           }
-          await refreshBufferDashboard();
         } catch (err) {
           bufferStatus.textContent = "No se pudo verificar Buffer: " + err.message;
         }
@@ -1522,8 +2268,8 @@
                 ? "Video listo · 9:16 MP4 · " + sizeStr
                 : "Video listo · 9:16 MP4";
               resultCard.classList.add("visible");
-              initializeBufferPanel();
-              refreshBufferDashboard(jobId).catch(() => {});
+              initializeTikTokPanel(jobId);
+              initializeBufferPanel(jobId);
               resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
             } else if (data.status === "error") {
               stopPolling();
@@ -1546,6 +2292,12 @@
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         clearError();
+        if (authRequired && !authAuthenticated) {
+          updateAuthUi("Inicia sesión antes de crear un video.", true);
+          authCard.scrollIntoView({ behavior: "smooth", block: "start" });
+          authPassword.focus();
+          return;
+        }
         resultCard.classList.remove("visible");
         resultVideo.removeAttribute("src");
 
@@ -1623,6 +2375,7 @@
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
 
+      initializeTikTokPanel();
       initializeBufferPanel();
     })();
   </script>

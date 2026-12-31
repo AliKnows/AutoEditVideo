@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
@@ -213,7 +213,14 @@ def get_config() -> dict[str, Any]:
         "accepted_extensions": sorted(ALLOWED_EXTENSIONS),
         "marketing_phrases": list(script.MARKETING_PHRASES),
         "ai": script.get_ai_status(),
+        "auth_required": bool(get_settings().api_key),
     }
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    """Evita errores 404 automáticos del navegador al pedir /favicon.ico."""
+    return Response(status_code=204)
 
 
 @app.get("/")
